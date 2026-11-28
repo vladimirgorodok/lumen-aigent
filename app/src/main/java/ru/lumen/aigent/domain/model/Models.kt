@@ -64,8 +64,10 @@ data class ModelInfo(
     val category: ModelCategory = ModelCategory.TEXT,
     val supportsStreaming: Boolean = true,
     val supportsTools: Boolean = true,
-    /** Отображение в списке выбора: цена за 1М токенов (₽), null = не показывать. */
+    /** Отображение в списке выбора: цена выхода за 1М токенов (₽), null = не показывать. */
     val pricePerMillion: Double? = null,
+    /** Цена входа (промпт) за 1М токенов (₽). */
+    val priceInPerMillion: Double? = null,
     /** Пиктограмма (emoji) для списка выбора. */
     val badge: String = "",
     /** Бесплатная модель — показывает значок «FREE». */
@@ -83,6 +85,8 @@ data class ChatMessage(
     val content: String,
     val toolCalls: List<ToolCall> = emptyList(),
     val toolCallId: String? = null,
+    /** Data-URL картинок (data:image/jpeg;base64,…) для мультимодальных моделей. */
+    val images: List<String> = emptyList(),
 )
 
 /** Вызов инструмента, запрошенный моделью. */

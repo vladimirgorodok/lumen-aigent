@@ -31,7 +31,7 @@ import ru.lumen.aigent.domain.model.ModelCategory
 import ru.lumen.aigent.ui.MainViewModel
 
 @Composable
-fun SettingsScreen(vm: MainViewModel) {
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit = {}) {
     val settings by vm.settings.collectAsState()
     val updateInfo by vm.updateInfo.collectAsState()
     var systemPrompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
@@ -42,6 +42,12 @@ fun SettingsScreen(vm: MainViewModel) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)
     ) {
+        // Верхний бар
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            TextButton(onClick = onBack) { Text("←") }
+            Text("Настройки", style = MaterialTheme.typography.titleMedium)
+        }
+
         // --- Тема ---
         Text("Тема", style = MaterialTheme.typography.titleMedium)
         Row(Modifier.padding(vertical = 6.dp)) {

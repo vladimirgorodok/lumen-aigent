@@ -26,13 +26,20 @@ import androidx.compose.ui.unit.dp
 import ru.lumen.aigent.domain.model.ModelCategory
 import ru.lumen.aigent.domain.model.ModelInfo
 
-/** Метка модели для списков: бейдж + имя + FREE/цена. */
+/** Метка модели для списков: бейдж + имя + FREE/цена (вход→выход ₽/1М). */
 fun modelLabel(m: ModelInfo): String = buildString {
     if (m.badge.isNotBlank()) append("${m.badge} ")
     append(m.displayName)
     if (m.isFree) append(" · FREE")
-    m.pricePerMillion?.let { append(" · ₽$it/М") }
+    when {
+        m.priceInPerMillion != null && m.pricePerMillion != null ->
+            append(" · ₽${fmt(m.priceInPerMillion)}→${fmt(m.pricePerMillion)}/М")
+        m.pricePerMillion != null -> append(" · ₽${fmt(m.pricePerMillion)}/М")
+    }
 }
+
+private fun fmt(v: Double): String =
+    if (v >= 100) v.toInt().toString() else String.format(java.util.Locale.US, "%.1f", v)
 
 /**
  * Диалог выбора модели с поиском — на сотни моделей.

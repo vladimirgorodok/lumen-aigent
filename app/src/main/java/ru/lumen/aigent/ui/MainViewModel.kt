@@ -73,6 +73,10 @@ class MainViewModel(
     private val _history = MutableStateFlow<List<MessageEntity>>(emptyList())
     val history: StateFlow<List<MessageEntity>> = _history
 
+    /** Название текущего диалога (для верхнего бара). */
+    private val _currentTitle = MutableStateFlow("Новый чат")
+    val currentTitle: StateFlow<String> = _currentTitle
+
     /** Текстовые модели выбранного провайдера (для обычного чата). */
     fun textModels(): List<ru.lumen.aigent.domain.model.ModelInfo> =
         settings.value.models.filter { it.category == ModelCategory.TEXT }
@@ -100,6 +104,7 @@ class MainViewModel(
         viewModelScope.launch {
             currentConversationId = id
             _history.value = db.chatDao().messages(id)
+            _currentTitle.value = db.chatDao().conversations().firstOrNull { it.id == id }?.title ?: "Чат"
         }
     }
 
@@ -117,7 +122,18 @@ class MainViewModel(
         _chatText.value = ""
         _toolLog.value = emptyList()
         _error.value = null
+        _currentTitle.value = "Новый чат"
     }
+
+    /** Отправка с вложениями: картинки (data-URL) уходят как vision-части. */
+    fun sendWithAttachments(userText: String, images: List<String>) {
+        if (images.isEmpty()) { send(userText); return }
+        if (userText.isBlank() || _busy.value) return
+        pendingImages = images
+        send(userText)
+    }
+
+    private var pendingImages: List<String> = emptyList()
 
     /** Отправка сообщения пользователя. Для TEXT — цикл агента, для медиа — генерация. */
     fun send(userText: String) {
@@ -137,6 +153,9 @@ class MainViewModel(
         val apiKey = settingsRepo.getApiKey(provider.id)
         val client = LlmClient(provider.baseUrl, apiKey)
 
+        val images = pendingImages
+        pendingImages = emptyList()
+
         val externalSearch = s.search.externalEngine.takeIf {
             it != ExternalSearchEngine.NONE && settingsRepo.getApiKey("external_search").isNotBlank()
         }?.let { WebSearchTool(it, settingsRepo.getApiKey("external_search"), s.search.maxResults) }
@@ -150,29 +169,41 @@ class MainViewModel(
             s.copy(systemPrompt = (listOf(s.systemPrompt) + skillInstructions).joinToString("\n\n"))
         } else s
 
-        val ag = agent ?: Agent(client, effective, registry).also { agent = it }
+        // Новая модель/настройки — пересоздаём агента (он фиксирует systemPrompt при создании)
+        agent = Agent(client, effective, registry)
+        val ag = agent!!
 
         _busy.value = true
         _error.value = null
+        _chatText.value = "" // чистим стриминг-пузырь от прошлого ответа — иначе «двойной ответ»
         viewModelScope.launch {
             try {
                 // Сохраняем сообщение пользователя
                 ensureConversation(userText)
                 val userMsgId = persistMessage("user", userText)
                 var assistantMsgId = 0L
+                var streamed = ""
 
-                ag.run(userText).collect { event ->
+                ag.runWithImages(userText, images).collect { event ->
                     when (event) {
-                        is AgentEvent.Delta -> _chatText.value += event.text
+                        is AgentEvent.Delta -> {
+                            streamed += event.text
+                            _chatText.value = streamed
+                        }
                         is AgentEvent.ToolPhase ->
                             _toolLog.value += "🔧 " + event.toolNames.joinToString(", ")
                         is AgentEvent.ToolResult ->
                             _toolLog.value += "→ ${event.toolName}: ${event.result.take(120)}"
                         is AgentEvent.Error -> _error.value = event.message
-                        AgentEvent.Finished -> {
-                            assistantMsgId = persistMessage("assistant", _chatText.value)
-                        }
+                        AgentEvent.Finished -> Unit
                     }
+                }
+
+                // Сохраняем финальный ответ и сразу чистим стриминг-пузырь:
+                // сообщение уже в history — иначе UI покажет текст дважды
+                if (streamed.isNotBlank()) {
+                    assistantMsgId = persistMessage("assistant", streamed)
+                    _chatText.value = ""
                 }
 
                 // Дневник обучения: агент записывает эпизод (если включено)
@@ -183,7 +214,7 @@ class MainViewModel(
                             userMessageId = userMsgId,
                             assistantMessageId = assistantMsgId,
                             userText = userText,
-                            assistantText = _chatText.value,
+                            assistantText = streamed,
                         )
                     )
                     _learningStats.value = learningStats()
@@ -248,6 +279,7 @@ class MainViewModel(
                     modelId = if (_chatCategory.value == ModelCategory.TEXT) s.defaultModelId else s.defaultMediaModelId,
                 )
             )
+            _currentTitle.value = firstMessage.take(40)
             loadConversations()
         }
     }
