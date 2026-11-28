@@ -45,11 +45,14 @@ class Agent(
      * Стриминговый запуск хода агента на сообщение пользователя.
      * Эмитит кусочки текста ассистента; tool-фаза выполняется внутри.
      */
-    fun run(userText: String): Flow<AgentEvent> = kotlinx.coroutines.flow.flow {
+    fun run(userText: String): Flow<AgentEvent> = runWithImages(userText, emptyList())
+
+    /** Вариант с картинками (vision): data-URL прикрепляются к user-сообщению. */
+    fun runWithImages(userText: String, images: List<String>): Flow<AgentEvent> = kotlinx.coroutines.flow.flow {
         _busy.value = true
         try {
             var history = _messages.value +
-                ChatMessage(role = Role.USER, content = userText)
+                ChatMessage(role = Role.USER, content = userText, images = images)
 
             // Системный промпт — всегда первым
             val withSystem = listOfNotNull(

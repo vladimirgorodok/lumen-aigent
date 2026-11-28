@@ -3,27 +3,20 @@ package ru.lumen.aigent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
+import androidx.lifecycle.viewmodel.compose.viewModel
 import ru.lumen.aigent.data.db.AppDatabase
 import ru.lumen.aigent.data.settings.SettingsRepository
 import ru.lumen.aigent.data.skills.SkillRepository
+import ru.lumen.aigent.ui.AppShell
 import ru.lumen.aigent.ui.MainViewModel
 import ru.lumen.aigent.ui.chat.ChatScreen
 import ru.lumen.aigent.ui.providers.ProvidersScreen
@@ -39,55 +32,33 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            val vm: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+            val vm: MainViewModel = viewModel(
                 factory = MainViewModel.Factory(settingsRepo, skillsRepo, db, applicationContext)
             )
             val settings by vm.settings.collectAsState()
             LumenTheme(themeMode = settings.themeMode) {
-                AppRoot(vm)
+                Surface(Modifier.fillMaxSize()) {
+                    LumenApp(vm)
+                }
             }
         }
     }
 }
 
+/** Экраны: чат (основной), провайдеры и настройки — поверх, как панели. */
 @Composable
-fun AppRoot(vm: MainViewModel) {
-    val nav = rememberNavController()
-    val backStack by nav.currentBackStackEntryAsState()
-    val currentRoute = backStack?.destination?.route
+private fun LumenApp(vm: MainViewModel) {
+    var overlay by remember { mutableStateOf<String?>(null) } // null | "providers" | "settings"
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = currentRoute == "chat",
-                    onClick = { nav.navigate("chat") { launchSingleTop = true } },
-                    icon = { Icon(Icons.Default.Chat, null) },
-                    label = { Text("Чат") },
-                )
-                NavigationBarItem(
-                    selected = currentRoute == "providers",
-                    onClick = { nav.navigate("providers") { launchSingleTop = true } },
-                    icon = { Icon(Icons.Default.Extension, null) },
-                    label = { Text("Провайдеры") },
-                )
-                NavigationBarItem(
-                    selected = currentRoute == "settings",
-                    onClick = { nav.navigate("settings") { launchSingleTop = true } },
-                    icon = { Icon(Icons.Default.Settings, null) },
-                    label = { Text("Настройки") },
-                )
-            }
-        }
-    ) { padding ->
-        NavHost(
-            navController = nav,
-            startDestination = "chat",
-            modifier = Modifier.padding(padding),
+    when (overlay) {
+        "providers" -> ProvidersScreen(vm, onBack = { overlay = null })
+        "settings" -> SettingsScreen(vm, onBack = { overlay = null })
+        else -> AppShell(
+            vm = vm,
+            onOpenSettings = { overlay = "settings" },
+            onOpenProviders = { overlay = "providers" },
         ) {
-            composable("chat") { ChatScreen(vm) }
-            composable("providers") { ProvidersScreen(vm) }
-            composable("settings") { SettingsScreen(vm) }
+            ChatScreen(vm, onOpenProviders = { overlay = "providers" })
         }
     }
 }

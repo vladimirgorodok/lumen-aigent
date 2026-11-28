@@ -5,13 +5,21 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -20,6 +28,8 @@ import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import ru.lumen.aigent.domain.model.ChatMessage
+import ru.lumen.aigent.domain.model.ModelCategory
+import ru.lumen.aigent.domain.model.ModelInfo
 import ru.lumen.aigent.domain.model.Role
 import ru.lumen.aigent.domain.model.ToolCall
 import ru.lumen.aigent.domain.model.ToolDefinition
@@ -45,53 +55,31 @@ class LlmClient(
         explicitNulls = false
     }
 
-    // ----- Запросы/ответы (OpenAI chat.completions) -----
+    // ----- Wire-модели (tool_calls) -----
 
-    @Serializable
-    private data class ChatRequest(
-        val model: String,
-        val messages: List<WireMessage>,
-        val stream: Boolean = false,
-        val tools: List<WireTool>? = null,
-        /** Плагины RouterAI (веб-поиск). Игнорируется другими серверами. */
-        val plugins: List<RouterAiPlugin>? = null,
-    )
-
-    @Serializable
-    private data class RouterAiPlugin(
-        val id: String = "web",
-        val max_results: Int = 5,
-    )
-
-    @Serializable
-    private data class WireMessage(
-        val role: String,
-        val content: String? = null,
-        val tool_calls: List<WireToolCall>? = null,
-        val tool_call_id: String? = null,
-    )
-
-    @Serializable
     private data class WireToolCall(
         val id: String,
         val type: String = "function",
         val function: WireFunction,
     )
 
-    @Serializable
     private data class WireFunction(val name: String, val arguments: String)
 
-    @Serializable
     private data class WireTool(
         val type: String = "function",
         val function: WireFunctionDef,
     )
 
-    @Serializable
     private data class WireFunctionDef(
         val name: String,
         val description: String,
         val parameters: JsonObject,
+    )
+
+    /** Плагины RouterAI (веб-поиск). Игнорируется другими серверами. */
+    private data class RouterAiPlugin(
+        val id: String = "web",
+        val max_results: Int = 5,
     )
 
     // ----- Публичный API -----
@@ -204,6 +192,35 @@ class LlmClient(
 
     // ----- Служебное -----
 
+    /**
+     * Wire-сообщение: role + content (строка ИЛИ массив частей) + tool_calls.
+     * Строится вручную, чтобы content был либо строкой, либо vision-массивом.
+     */
+    private fun WireMessageRaw(
+        role: String,
+        contentElement: kotlinx.serialization.json.JsonElement? = null,
+        toolCalls: List<WireToolCall>? = null,
+        toolCallId: String? = null,
+    ): JsonObject = buildJsonObject {
+        put("role", role)
+        contentElement?.let { put("content", it) }
+        toolCalls?.let { calls ->
+            put("tool_calls", buildJsonArray {
+                calls.forEach { tc ->
+                    addJsonObject {
+                        put("id", tc.id)
+                        put("type", tc.type)
+                        putJsonObject("function") {
+                            put("name", tc.function.name)
+                            put("arguments", tc.function.arguments)
+                        }
+                    }
+                }
+            })
+        }
+        toolCallId?.let { put("tool_call_id", it) }
+    }
+
     private fun buildRequest(
         model: String,
         messages: List<ChatMessage>,
@@ -213,16 +230,32 @@ class LlmClient(
         stream: Boolean,
     ): okhttp3.RequestBody {
         val wireMessages = messages.map { m ->
+            // User с картинками → content как массив частей (OpenAI vision), строится вручную
+            if (m.role == Role.USER && m.images.isNotEmpty()) {
+                val parts = buildJsonArray {
+                    addJsonObject { put("type", "text"); put("text", m.content) }
+                    m.images.forEach { dataUrl ->
+                        addJsonObject {
+                            put("type", "image_url")
+                            putJsonObject("image_url") { put("url", dataUrl) }
+                        }
+                    }
+                }
+                return@map WireMessageRaw(
+                    role = "user",
+                    contentElement = parts,
+                )
+            }
             when (m.role) {
-                Role.ASSISTANT -> WireMessage(
+                Role.ASSISTANT -> WireMessageRaw(
                     role = "assistant",
-                    content = m.content.ifBlank { null },
-                    tool_calls = m.toolCalls.map { tc ->
+                    contentElement = kotlinx.serialization.json.JsonPrimitive(m.content).takeIf { m.content.isNotBlank() },
+                    toolCalls = m.toolCalls.map { tc ->
                         WireToolCall(tc.id, "function", WireFunction(tc.name, tc.argumentsJson))
                     }.takeIf { it.isNotEmpty() },
                 )
-                Role.TOOL -> WireMessage(role = "tool", content = m.content, tool_call_id = m.toolCallId)
-                else -> WireMessage(role = m.role.name.lowercase(), content = m.content)
+                Role.TOOL -> WireMessageRaw(role = "tool", contentElement = kotlinx.serialization.json.JsonPrimitive(m.content), toolCallId = m.toolCallId)
+                else -> WireMessageRaw(role = m.role.name.lowercase(), contentElement = kotlinx.serialization.json.JsonPrimitive(m.content))
             }
         }
         val wireTools = tools.takeIf { it.isNotEmpty() }?.map {
@@ -230,8 +263,31 @@ class LlmClient(
                 json.parseToJsonElement(it.parametersSchemaJson).jsonObject))
         }
         val plugins = if (webSearch) listOf(RouterAiPlugin(max_results = maxSearchResults)) else null
-        val req = ChatRequest(model, wireMessages, stream, wireTools, plugins)
-        return json.encodeToString(req).toRequestBody("application/json".toMediaType())
+        val bodyJson = buildJsonObject {
+            put("model", model)
+            put("messages", buildJsonArray { wireMessages.forEach { add(it) } })
+            if (stream) put("stream", true)
+            wireTools?.let { ts ->
+                put("tools", buildJsonArray {
+                    ts.forEach { t ->
+                        addJsonObject {
+                            put("type", t.type)
+                            putJsonObject("function") {
+                                put("name", t.function.name)
+                                put("description", t.function.description)
+                                put("parameters", t.function.parameters)
+                            }
+                        }
+                    }
+                })
+            }
+            plugins?.let { ps ->
+                put("plugins", buildJsonArray {
+                    ps.forEach { p -> addJsonObject { put("id", p.id); put("max_results", p.max_results) } }
+                })
+            }
+        }
+        return bodyJson.toString().toRequestBody("application/json".toMediaType())
     }
 
     private fun parseChoice(payload: JsonObject): ChatMessage {
@@ -263,6 +319,60 @@ class LlmClient(
             payload["data"]?.jsonArray?.map { it.jsonObject["id"]?.jsonPrimitive?.content ?: "" }
                 ?.filter { it.isNotBlank() } ?: emptyList()
         }
+    }
+
+    /**
+     * Богатый список моделей: цены (₽/1М токенов) и категории из output_modalities.
+     * Работает с RouterAI (/models отдаёт pricing и architecture);
+     * для других серверов поля отсутствуют — вернутся null/TEXT.
+     */
+    suspend fun listModelsDetailed(): List<ModelInfo> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("$baseUrl/models")
+            .header("Authorization", "Bearer $apiKey")
+            .get()
+            .build()
+        http.newCall(request).execute().use { resp ->
+            require(resp.isSuccessful) { "HTTP ${resp.code}" }
+            val payload = json.parseToJsonElement(resp.body!!.string()).jsonObject
+            payload["data"]?.jsonArray?.mapNotNull { el ->
+                val obj = el.jsonObject
+                val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                if (id.isBlank()) return@mapNotNull null
+                val name = obj["name"]?.jsonPrimitive?.content ?: id.substringAfterLast('/')
+
+                // Цены: pricing в ₽ за токен → умножаем на 1М
+                val pricing = obj["pricing"] as? JsonObject
+                val out = doubleField(pricing, "completion")
+                val inp = doubleField(pricing, "prompt")
+
+                // Категория из architecture.output_modalities
+                val outMod = obj["architecture"]?.jsonObject?.get("output_modalities")?.jsonArray
+                    ?.mapNotNull { it.jsonPrimitive.content } ?: emptyList()
+                val category = when {
+                    "image" in outMod -> ModelCategory.IMAGE
+                    "video" in outMod -> ModelCategory.VIDEO
+                    "audio" in outMod -> ModelCategory.SPEECH
+                    else -> ModelCategory.TEXT
+                }
+
+                ModelInfo(
+                    id = id,
+                    providerId = "",
+                    displayName = name,
+                    category = category,
+                    pricePerMillion = out?.times(1_000_000),
+                    priceInPerMillion = inp?.times(1_000_000),
+                )
+            } ?: emptyList()
+        }
+    }
+
+    /** Безопасное чтение числового поля JSON-объекта. */
+    private fun doubleField(obj: JsonObject?, name: String): Double? {
+        val v = obj?.get(name) ?: return null
+        if (v is JsonNull) return null
+        return runCatching { v.jsonPrimitive.content.toDoubleOrNull() }.getOrNull()
     }
 }
 
