@@ -281,11 +281,15 @@ private fun MessageBubble(role: String, text: String) {
             text = text.ifBlank { "…" },
             modifier = Modifier
                 .background(
-                    color = if (isUser) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                    color = if (isUser) MaterialTheme.colorScheme.primaryContainer
                     else MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(
+                        topStart = 16.dp, topEnd = 16.dp,
+                        bottomEnd = if (isUser) 4.dp else 16.dp,
+                        bottomStart = if (isUser) 16.dp else 4.dp,
+                    ),
                 )
-                .padding(10.dp),
+                .padding(12.dp),
             style = MaterialTheme.typography.bodyMedium,
         )
     }

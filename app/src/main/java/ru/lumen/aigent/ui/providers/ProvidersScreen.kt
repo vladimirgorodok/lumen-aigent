@@ -55,10 +55,23 @@ fun ProvidersScreen(vm: MainViewModel) {
                         TextButton(onClick = {
                             scope.launch {
                                 runCatching { LlmClient(p.baseUrl, vm.getApiKey(p.id)).listModels() }
-                                    .onSuccess { models = it; status = "Моделей: ${it.size}" }
+                                    .onSuccess { list ->
+                                        models = list
+                                        status = "Загружено моделей: ${list.size}"
+                                        // Сохраняем как текстовые модели этого провайдера
+                                        vm.saveModels(
+                                            list.map { id ->
+                                                ru.lumen.aigent.domain.model.ModelInfo(
+                                                    id = id,
+                                                    providerId = p.id,
+                                                    displayName = id.substringAfterLast('/'),
+                                                )
+                                            }
+                                        )
+                                    }
                                     .onFailure { status = "Ошибка: ${it.message}" }
                             }
-                        }) { Text("Проверить") }
+                        }) { Text("Загрузить модели") }
                         TextButton(onClick = { vm.setDefault(p.id, settings.defaultModelId) }) {
                             Text(if (settings.defaultProviderId == p.id) "★ По умолчанию" else "Сделать основным")
                         }
