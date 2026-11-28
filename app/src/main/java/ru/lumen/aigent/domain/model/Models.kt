@@ -25,14 +25,37 @@ enum class ProviderKind {
     OPENAI_COMPATIBLE,
 }
 
+/** Категория задачи, определяет какие модели показывать в чате. */
+@Serializable
+enum class ModelCategory {
+    /** Текстовые модели: чат, код, инструменты. */
+    TEXT,
+
+    /** Генерация изображений. */
+    IMAGE,
+
+    /** Генерация видео. */
+    VIDEO,
+
+    /** Генерация речи (TTS). */
+    SPEECH,
+}
+
 /** Модель, доступная у провайдера. */
 @Serializable
 data class ModelInfo(
     val id: String,
     val providerId: String,
     val displayName: String,
+    val category: ModelCategory = ModelCategory.TEXT,
     val supportsStreaming: Boolean = true,
     val supportsTools: Boolean = true,
+    /** Отображение в списке выбора: цена за 1М токенов (₽), null = не показывать. */
+    val pricePerMillion: Double? = null,
+    /** Пиктограмма (emoji) для списка выбора. */
+    val badge: String = "",
+    /** Бесплатная модель — показывает значок «FREE». */
+    val isFree: Boolean = false,
 )
 
 /** Роль сообщения в чате. */

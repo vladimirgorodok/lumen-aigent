@@ -9,7 +9,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import ru.lumen.aigent.data.provider.LlmClient
 import ru.lumen.aigent.data.provider.StreamEvent
 import ru.lumen.aigent.data.settings.AppSettings
-import ru.lumen.aigent.data.tools.WebSearchTool
+import ru.lumen.aigent.data.tools.ToolRegistry
 import ru.lumen.aigent.domain.model.ChatMessage
 import ru.lumen.aigent.domain.model.Role
 import ru.lumen.aigent.domain.model.ToolDefinition
@@ -22,7 +22,7 @@ import ru.lumen.aigent.domain.model.ToolDefinition
 class Agent(
     private val client: LlmClient,
     private val settings: AppSettings,
-    private val webSearchTool: WebSearchTool?,
+    private val tools: ToolRegistry?,
 ) {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -34,11 +34,12 @@ class Agent(
     val busy: StateFlow<Boolean> = _busy
 
     private fun toolsAvailable(): List<ToolDefinition> =
-        listOfNotNull(webSearchTool?.definition)
+        tools?.definitions() ?: emptyList()
 
     /** Доступен ли поиск через RouterAI-плагин (":online"-стиль). */
     private fun routerAiSearchEnabled() =
-        webSearchTool == null && settings.search.routerAiOnline
+        settings.search.routerAiOnline &&
+            (tools == null || tools.definitions().none { it.name == "web_search" })
 
     /**
      * Стриминговый запуск хода агента на сообщение пользователя.
@@ -123,20 +124,8 @@ class Agent(
     }
 
     private suspend fun executeTool(call: ru.lumen.aigent.domain.model.ToolCall): String {
-        return when (call.name) {
-            "web_search" -> {
-                val tool = webSearchTool ?: return "Ошибка: поиск недоступен"
-                val query = runCatching {
-                    json.parseToJsonElement(call.argumentsJson).jsonObject["query"]!!.jsonPrimitive.content
-                }.getOrDefault("")
-                if (query.isBlank()) return "Ошибка: пустой query"
-                val results = runCatching { tool.search(query) }
-                    .getOrElse { return "Ошибка поиска: ${it.message}" }
-                if (results.isEmpty()) "Ничего не найдено"
-                else results.joinToString("\n\n") { "• ${it.title}\n${it.url}\n${it.snippet}" }
-            }
-            else -> "Неизвестный инструмент: ${call.name}"
-        }
+        return tools?.execute(call.name, call.argumentsJson)
+            ?: "Ошибка: инструменты недоступны"
     }
 
     fun newConversation() {

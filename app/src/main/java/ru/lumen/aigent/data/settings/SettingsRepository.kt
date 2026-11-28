@@ -39,11 +39,17 @@ data class AppSettings(
     val providers: List<Provider> = emptyList(),
     val defaultProviderId: String = "",
     val defaultModelId: String = "",
+    /** Модели с настройками отображения (цена, бейдж, категория). */
+    val models: List<ru.lumen.aigent.domain.model.ModelInfo> = emptyList(),
+    /** Модель по умолчанию для мультимодальных задач (image/video/speech). */
+    val defaultMediaModelId: String = "",
     val systemPrompt: String = "Ты — полезный ассистент по разработке приложений. Отвечай кратко и по делу.",
     val search: SearchSettings = SearchSettings(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     /** Включённые навыки (id). */
     val enabledSkills: List<String> = emptyList(),
+    /** Репозиторий обновлений: owner/repo для проверки GitHub Releases. */
+    val updateRepo: String = "vladimirgorodok/lumen-aigent",
 )
 
 /**

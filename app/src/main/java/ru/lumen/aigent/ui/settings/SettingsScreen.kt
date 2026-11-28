@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -23,13 +24,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.lumen.aigent.data.settings.ExternalSearchEngine
+import ru.lumen.aigent.data.settings.ThemeMode
+import ru.lumen.aigent.domain.model.ModelCategory
 import ru.lumen.aigent.ui.MainViewModel
 
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
     val settings by vm.settings.collectAsState()
+    val updateInfo by vm.updateInfo.collectAsState()
     var systemPrompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
     var searchKey by remember { mutableStateOf("") }
+    var importText by remember { mutableStateOf("") }
+    var importResult by remember { mutableStateOf("") }
+    var editingModelId by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)
@@ -37,11 +44,9 @@ fun SettingsScreen(vm: MainViewModel) {
         // --- Тема ---
         Text("Тема", style = MaterialTheme.typography.titleMedium)
         Row(Modifier.padding(vertical = 6.dp)) {
-            ru.lumen.aigent.data.settings.ThemeMode.values().forEach { mode ->
+            ThemeMode.values().forEach { mode ->
                 val label = when (mode) {
-                    ru.lumen.aigent.data.settings.ThemeMode.SYSTEM -> "Системная"
-                    ru.lumen.aigent.data.settings.ThemeMode.DARK -> "Тёмная"
-                    ru.lumen.aigent.data.settings.ThemeMode.LIGHT -> "Светлая"
+                    ThemeMode.SYSTEM -> "Системная"; ThemeMode.DARK -> "Тёмная"; ThemeMode.LIGHT -> "Светлая"
                 }
                 FilterChip(
                     selected = settings.themeMode == mode,
@@ -52,8 +57,132 @@ fun SettingsScreen(vm: MainViewModel) {
             }
         }
 
+        // --- Обновления ---
+        Text("Обновления", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { vm.checkUpdates() }) { Text("Проверить обновления") }
+            updateInfo?.let { u ->
+                Text("Доступна v${u.version} ✓", color = MaterialTheme.colorScheme.primary)
+            }
+        }
+        updateInfo?.let { u ->
+            if (u.releaseNotes.isNotBlank()) {
+                Text(u.releaseNotes.take(300), style = MaterialTheme.typography.bodySmall)
+            }
+            Text(
+                "APK: ${u.apkUrl.take(60)}…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        // --- Конфигуратор моделей ---
+        Text("Модели: отображение в чате", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+        if (settings.models.isEmpty()) {
+            Text(
+                "Модели появятся после настройки провайдера (кнопка «Проверить» подтягивает список).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        settings.models.forEach { m ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    buildString {
+                        if (m.badge.isNotBlank()) append("${m.badge} ")
+                        append(m.displayName)
+                        append(" · ${categoryLabel(m.category)}")
+                    },
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton(onClick = { editingModelId = m.id }) { Text("⚙") }
+            }
+        }
+        editingModelId?.let { modelId ->
+            val model = settings.models.firstOrNull { it.id == modelId }
+            if (model != null) {
+                AlertDialog(
+                    onDismissRequest = { editingModelId = null },
+                    title = { Text(model.displayName) },
+                    text = {
+                        var badge by remember { mutableStateOf(model.badge) }
+                        var price by remember { mutableStateOf(model.pricePerMillion?.toString() ?: "") }
+                        var free by remember { mutableStateOf(model.isFree) }
+                        var category by remember { mutableStateOf(model.category) }
+                        Column {
+                            OutlinedTextField(value = badge, onValueChange = { badge = it }, label = { Text("Пиктограмма (emoji)") })
+                            OutlinedTextField(
+                                value = price, onValueChange = { price = it },
+                                label = { Text("Цена ₽/1М токенов (пусто — скрыть)") },
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Бесплатная", Modifier.weight(1f))
+                                Switch(checked = free, onCheckedChange = { free = it })
+                            }
+                            Text("Категория", style = MaterialTheme.typography.bodySmall)
+                            Row {
+                                ModelCategory.values().forEach { cat ->
+                                    FilterChip(
+                                        selected = category == cat,
+                                        onClick = { category = cat },
+                                        label = { Text(categoryLabel(cat)) },
+                                        modifier = Modifier.padding(end = 4.dp),
+                                    )
+                                }
+                            }
+                            TextButton(onClick = {
+                                vm.updateModelDisplay(
+                                    modelId = modelId,
+                                    badge = badge,
+                                    price = price.toDoubleOrNull(),
+                                    isFree = free,
+                                )
+                                // Смена категории: пересохраняем модель целиком
+                                if (category != model.category) {
+                                    vm.saveModels(
+                                        settings.models.filter { it.id != modelId } +
+                                            model.copy(category = category, badge = badge, pricePerMillion = price.toDoubleOrNull(), isFree = free)
+                                    )
+                                }
+                                editingModelId = null
+                            }) { Text("Сохранить") }
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = { TextButton(onClick = { editingModelId = null }) { Text("Закрыть") } },
+                )
+            }
+        }
+
+        // --- Импорт/экспорт (навыки + провайдеры) ---
+        Text("Импорт (навыки или провайдеры, JSON)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+        OutlinedTextField(
+            value = importText,
+            onValueChange = { importText = it },
+            label = { Text("Вставьте JSON сюда") },
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 3,
+        )
+        Row {
+            TextButton(onClick = {
+                val n = vm.importSkillsFromJson(importText)
+                importResult = if (n > 0) "Навыков импортировано: $n" else "Навыков в JSON не найдено"
+            }) { Text("Импорт навыков") }
+            TextButton(onClick = {
+                val n = vm.importProviders(importText)
+                importResult = if (n > 0) "Провайдеров импортировано: $n" else "Провайдеров в JSON не найдено"
+            }) { Text("Импорт провайдеров") }
+            TextButton(onClick = {
+                importResult = vm.exportProviders(withKeys = false).take(500)
+            }) { Text("Экспорт провайдеров") }
+        }
+        if (importResult.isNotBlank()) {
+            Text(importResult, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+
         // --- Системный промпт ---
-        Text("Системный промпт", style = MaterialTheme.typography.titleMedium)
+        Text("Системный промпт", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
         OutlinedTextField(
             value = systemPrompt,
             onValueChange = { systemPrompt = it },
@@ -66,17 +195,10 @@ fun SettingsScreen(vm: MainViewModel) {
         Text("Навыки (skills)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
         val skills = vm.listSkills()
         if (skills.isEmpty()) {
-            Text(
-                "Навыков нет. Они появятся после установки (файлы skills/<id>/skill.json).",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text("Навыков нет — импортируйте JSON выше.", style = MaterialTheme.typography.bodySmall)
         }
         skills.forEach { skill ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Text(skill.name, style = MaterialTheme.typography.bodyMedium)
                     Text(skill.description, style = MaterialTheme.typography.bodySmall)
@@ -117,4 +239,11 @@ fun SettingsScreen(vm: MainViewModel) {
             }
         }
     }
+}
+
+private fun categoryLabel(c: ModelCategory): String = when (c) {
+    ModelCategory.TEXT -> "текст"
+    ModelCategory.IMAGE -> "изображения"
+    ModelCategory.VIDEO -> "видео"
+    ModelCategory.SPEECH -> "речь"
 }

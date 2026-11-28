@@ -3,30 +3,28 @@ package ru.lumen.aigent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.viewModels
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import ru.lumen.aigent.data.db.AppDatabase
 import ru.lumen.aigent.data.settings.SettingsRepository
 import ru.lumen.aigent.data.skills.SkillRepository
 import ru.lumen.aigent.ui.MainViewModel
-import ru.lumen.aigent.ui.MainViewModelFactory
 import ru.lumen.aigent.ui.chat.ChatScreen
 import ru.lumen.aigent.ui.providers.ProvidersScreen
 import ru.lumen.aigent.ui.settings.SettingsScreen
@@ -36,11 +34,14 @@ class MainActivity : ComponentActivity() {
 
     private val settingsRepo by lazy { SettingsRepository(this) }
     private val skillsRepo by lazy { SkillRepository(this) }
+    private val db by lazy { AppDatabase.get(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            val vm: MainViewModel = viewModel(factory = MainViewModelFactory(settingsRepo, skillsRepo))
+            val vm: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+                factory = MainViewModel.Factory(settingsRepo, skillsRepo, db, applicationContext)
+            )
             val settings by vm.settings.collectAsState()
             LumenTheme(themeMode = settings.themeMode) {
                 AppRoot(vm)
