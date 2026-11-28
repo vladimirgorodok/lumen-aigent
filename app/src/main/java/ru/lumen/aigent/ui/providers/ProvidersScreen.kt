@@ -28,13 +28,12 @@ import kotlinx.coroutines.launch
 import ru.lumen.aigent.data.provider.LlmClient
 import ru.lumen.aigent.domain.model.ModelCategory
 import ru.lumen.aigent.domain.model.ProviderKind
-import ru.lumen.aigent.domain.model.guessCategory
 import ru.lumen.aigent.ui.MainViewModel
 import ru.lumen.aigent.ui.components.ModelEditDialog
 import ru.lumen.aigent.ui.components.categoryLabel
 
 @Composable
-fun ProvidersScreen(vm: MainViewModel) {
+fun ProvidersScreen(vm: MainViewModel, onBack: () -> Unit = {}) {
     val settings by vm.settings.collectAsState()
     val scope = rememberCoroutineScope()
 
@@ -59,152 +58,154 @@ fun ProvidersScreen(vm: MainViewModel) {
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-    ) {
-        // --- Провайдеры ---
-        item { SectionTitle("Провайдеры") }
-        items(settings.providers) { p ->
-            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(p.name, style = MaterialTheme.typography.titleMedium)
-                    Text(p.baseUrl, style = MaterialTheme.typography.bodySmall)
-                    Row {
-                        TextButton(onClick = {
-                            scope.launch {
-                                runCatching { LlmClient(p.baseUrl, vm.getApiKey(p.id)).listModels() }
-                                    .onSuccess { list ->
-                                        status = "Загружено моделей: ${list.size}"
-                                        vm.saveModels(
-                                            list.map { id ->
-                                                ru.lumen.aigent.domain.model.ModelInfo(
-                                                    id = id,
-                                                    providerId = p.id,
-                                                    displayName = id.substringAfterLast('/'),
-                                                    category = guessCategory(id),
-                                                )
-                                            }
-                                        )
-                                    }
-                                    .onFailure { status = "Ошибка: ${it.message}" }
+    Column(Modifier.fillMaxSize()) {
+        // Верхний бар
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            TextButton(onClick = onBack) { Text("←") }
+            Text("Провайдеры и модели", style = MaterialTheme.typography.titleMedium)
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+        ) {
+            // --- Провайдеры ---
+            item { SectionTitle("Провайдеры") }
+            items(settings.providers) { p ->
+                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(p.name, style = MaterialTheme.typography.titleMedium)
+                        Text(p.baseUrl, style = MaterialTheme.typography.bodySmall)
+                        Row {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    runCatching { LlmClient(p.baseUrl, vm.getApiKey(p.id)).listModelsDetailed() }
+                                        .onSuccess { list ->
+                                            status = "Загружено моделей: ${list.size}"
+                                            vm.saveModels(list.map { it.copy(providerId = p.id) })
+                                        }
+                                        .onFailure { status = "Ошибка: ${it.message}" }
+                                }
+                            }) { Text("Загрузить модели") }
+                            TextButton(onClick = { vm.setDefault(p.id, settings.defaultModelId) }) {
+                                Text(if (settings.defaultProviderId == p.id) "★ По умолчанию" else "Сделать основным")
                             }
-                        }) { Text("Загрузить модели") }
-                        TextButton(onClick = { vm.setDefault(p.id, settings.defaultModelId) }) {
-                            Text(if (settings.defaultProviderId == p.id) "★ По умолчанию" else "Сделать основным")
+                            TextButton(onClick = { vm.removeProvider(p.id) }) { Text("Удалить") }
                         }
-                        TextButton(onClick = { vm.removeProvider(p.id) }) { Text("Удалить") }
                     }
                 }
             }
-        }
 
-        // --- Модели: поиск + фильтры ---
-        if (allModels.isNotEmpty()) {
-            item {
-                SectionTitle("Модели (${allModels.size})")
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    label = { Text("Поиск модели…") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-                Row(Modifier.padding(vertical = 8.dp)) {
-                    FilterChip(
-                        selected = categoryFilter == null,
-                        onClick = { categoryFilter = null },
-                        label = { Text("Все") },
+            // --- Модели: поиск + фильтры ---
+            if (allModels.isNotEmpty()) {
+                item {
+                    SectionTitle("Модели (${allModels.size})")
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = { Text("Поиск модели…") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
                     )
-                    ModelCategory.values().forEach { cat ->
+                    Row(Modifier.padding(vertical = 8.dp)) {
                         FilterChip(
-                            selected = categoryFilter == cat,
-                            onClick = { categoryFilter = if (categoryFilter == cat) null else cat },
-                            label = { Text(categoryLabel(cat)) },
-                            modifier = Modifier.padding(start = 6.dp),
+                            selected = categoryFilter == null,
+                            onClick = { categoryFilter = null },
+                            label = { Text("Все") },
                         )
-                    }
-                }
-                Text(
-                    "Показано: ${filteredModels.size}. Нажмите на модель — выбрать основной; ⚙ — настроить.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            items(filteredModels, key = { it.id }) { m ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                ) {
-                    TextButton(
-                        onClick = {
-                            vm.setDefault(activeProvider!!.id, m.id)
-                            status = "Основная модель: ${m.displayName}"
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            buildString {
-                                if (m.id == settings.defaultModelId) append("★ ")
-                                append(ru.lumen.aigent.ui.components.modelLabel(m))
-                            },
-                            maxLines = 1,
-                        )
-                    }
-                    TextButton(onClick = { editingModelId = m.id }) { Text("⚙") }
-                }
-            }
-        } else {
-            item {
-                Text(
-                    "Модели не загружены. Нажмите «Загрузить модели» у провайдера.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-
-        // --- Добавление провайдера ---
-        item { SectionTitle("Добавить провайдера") }
-        item {
-            Column {
-                OutlinedTextField(
-                    value = name, onValueChange = { name = it },
-                    label = { Text("Название") }, modifier = Modifier.fillMaxWidth(),
-                )
-                Row(Modifier.padding(vertical = 8.dp)) {
-                    FilterChip(
-                        selected = kind == ProviderKind.ROUTER_AI,
-                        onClick = { kind = ProviderKind.ROUTER_AI },
-                        label = { Text("RouterAI") },
-                    )
-                    FilterChip(
-                        selected = kind == ProviderKind.OPENAI_COMPATIBLE,
-                        onClick = { kind = ProviderKind.OPENAI_COMPATIBLE },
-                        label = { Text("OpenAI-совместимый") },
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-                OutlinedTextField(
-                    value = baseUrl, onValueChange = { baseUrl = it },
-                    label = { Text("Base URL (пусто = по умолчанию)") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = apiKey, onValueChange = { apiKey = it },
-                    label = { Text("API-ключ") }, modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = {
-                        if (name.isNotBlank()) {
-                            vm.addProvider(name, kind, baseUrl, apiKey)
-                            name = ""; baseUrl = ""; apiKey = ""
-                            status = "Провайдер добавлен"
+                        ModelCategory.values().forEach { cat ->
+                            FilterChip(
+                                selected = categoryFilter == cat,
+                                onClick = { categoryFilter = if (categoryFilter == cat) null else cat },
+                                label = { Text(categoryLabel(cat)) },
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
                         }
-                    },
-                    modifier = Modifier.padding(top = 8.dp),
-                ) { Text("Добавить") }
-                if (status.isNotEmpty()) {
-                    Text(status, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                    }
+                    Text(
+                        "Показано: ${filteredModels.size}. Тап — выбрать; ⚙ — настроить.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                items(filteredModels, key = { it.id }) { m ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    ) {
+                        TextButton(
+                            onClick = {
+                                vm.setDefault(activeProvider!!.id, m.id)
+                                status = "Основная модель: ${m.displayName}"
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                buildString {
+                                    if (m.id == settings.defaultModelId) append("★ ")
+                                    append(ru.lumen.aigent.ui.components.modelLabel(m))
+                                },
+                                maxLines = 1,
+                            )
+                        }
+                        TextButton(onClick = { editingModelId = m.id }) { Text("⚙") }
+                    }
+                }
+            } else {
+                item {
+                    Text(
+                        "Модели не загружены. Нажмите «Загрузить модели» у провайдера.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            // --- Добавление провайдера ---
+            item { SectionTitle("Добавить провайдера") }
+            item {
+                Column {
+                    OutlinedTextField(
+                        value = name, onValueChange = { name = it },
+                        label = { Text("Название") }, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(Modifier.padding(vertical = 8.dp)) {
+                        FilterChip(
+                            selected = kind == ProviderKind.ROUTER_AI,
+                            onClick = { kind = ProviderKind.ROUTER_AI },
+                            label = { Text("RouterAI") },
+                        )
+                        FilterChip(
+                            selected = kind == ProviderKind.OPENAI_COMPATIBLE,
+                            onClick = { kind = ProviderKind.OPENAI_COMPATIBLE },
+                            label = { Text("OpenAI-совместимый") },
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = baseUrl, onValueChange = { baseUrl = it },
+                        label = { Text("Base URL (пусто = по умолчанию)") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = apiKey, onValueChange = { apiKey = it },
+                        label = { Text("API-ключ") }, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            if (name.isNotBlank()) {
+                                vm.addProvider(name, kind, baseUrl, apiKey)
+                                name = ""; baseUrl = ""; apiKey = ""
+                                status = "Провайдер добавлен"
+                            }
+                        },
+                        modifier = Modifier.padding(top = 8.dp),
+                    ) { Text("Добавить") }
+                    if (status.isNotEmpty()) {
+                        Text(status, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                    }
                 }
             }
         }

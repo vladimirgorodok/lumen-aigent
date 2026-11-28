@@ -1,5 +1,8 @@
 package ru.lumen.aigent.ui.chat
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Card
@@ -36,12 +39,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ru.lumen.aigent.domain.model.ModelCategory
 import ru.lumen.aigent.ui.MainViewModel
 
 @Composable
-fun ChatScreen(vm: MainViewModel) {
+fun ChatScreen(vm: MainViewModel, onOpenProviders: () -> Unit = {}) {
     val chatText by vm.chatText.collectAsState()
     val toolLog by vm.toolLog.collectAsState()
     val error by vm.error.collectAsState()
@@ -53,9 +57,30 @@ fun ChatScreen(vm: MainViewModel) {
 
     var input by remember { mutableStateOf("") }
     var showModelPicker by remember { mutableStateOf(false) }
-    var showHistory by remember { mutableStateOf(false) }
     var correctingId by remember { mutableStateOf<Long?>(null) }
     var correctionText by remember { mutableStateOf("") }
+    // Вложения: data-URL картинок и имена файлов (файлы читаются текстом)
+    var attachedImages by remember { mutableStateOf<List<String>>(emptyList()) }
+    var attachedFileText by remember { mutableStateOf<String?>(null) }
+    var attachedFileName by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                if (mime.startsWith("image/")) {
+                    val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    attachedImages = attachedImages + "data:$mime;base64,$b64"
+                } else {
+                    attachedFileName = uri.lastPathSegment ?: "file"
+                    attachedFileText = bytes.toString(java.nio.charset.StandardCharsets.UTF_8).take(6000)
+                }
+            }
+        }
+    }
     val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) { vm.loadConversations() }
@@ -78,16 +103,18 @@ fun ChatScreen(vm: MainViewModel) {
             FilterChip(
                 selected = category == ModelCategory.IMAGE,
                 onClick = { vm.switchCategory(ModelCategory.IMAGE) },
-                label = { Text("🖼 Картинки") },
+                label = { Text("🖼") },
             )
             FilterChip(
                 selected = category == ModelCategory.VIDEO,
                 onClick = { vm.switchCategory(ModelCategory.VIDEO) },
-                label = { Text("🎬 Видео") },
+                label = { Text("🎬") },
             )
-            IconButton(onClick = { showHistory = !showHistory }) {
-                Icon(Icons.Default.History, contentDescription = "История")
-            }
+            FilterChip(
+                selected = category == ModelCategory.SPEECH,
+                onClick = { vm.switchCategory(ModelCategory.SPEECH) },
+                label = { Text("🗣") },
+            )
         }
 
         // --- Выбор модели с поиском (диалог на сотни моделей) ---
@@ -118,23 +145,6 @@ fun ChatScreen(vm: MainViewModel) {
                 },
                 onDismiss = { showModelPicker = false },
             )
-        }
-
-        // --- История диалогов (раскрывающаяся) ---
-        if (showHistory) {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                Column(Modifier.padding(8.dp)) {
-                    if (conversations.isEmpty()) Text("Диалогов пока нет", style = MaterialTheme.typography.bodySmall)
-                    conversations.take(10).forEach { c ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { vm.openConversation(c.id); showHistory = false }) {
-                                Text(c.title, maxLines = 1)
-                            }
-                            TextButton(onClick = { vm.deleteConversation(c.id) }) { Text("✕") }
-                        }
-                    }
-                }
-            }
         }
 
         // --- Лента сообщений ---
@@ -199,13 +209,38 @@ fun ChatScreen(vm: MainViewModel) {
             }
         }
 
+        // --- Вложения (превью) ---
+        if (attachedImages.isNotEmpty() || attachedFileText != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                attachedImages.forEach { img ->
+                    Card(Modifier.padding(end = 6.dp)) {
+                        coil.compose.AsyncImage(
+                            model = img,
+                            contentDescription = null,
+                            modifier = Modifier.padding(6.dp).fillMaxWidth(0.2f),
+                        )
+                    }
+                }
+                attachedFileName?.let { fname ->
+                    Text("📎 $fname", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                }
+                TextButton(onClick = { attachedImages = emptyList(); attachedFileText = null; attachedFileName = null }) {
+                    Text("✕ Убрать")
+                }
+            }
+        }
+
         // --- Ввод ---
         Row(
             modifier = Modifier.fillMaxWidth().padding(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { vm.newConversation() }) {
-                Icon(Icons.Default.Add, contentDescription = "Новый диалог")
+            // ⊕ — прикрепить картинку или файл
+            IconButton(onClick = { filePicker.launch("*/*") }) {
+                Icon(Icons.Default.AddCircleOutline, contentDescription = "Прикрепить файл или картинку")
             }
             OutlinedTextField(
                 value = input,
@@ -214,7 +249,17 @@ fun ChatScreen(vm: MainViewModel) {
                 placeholder = { Text(if (category == ModelCategory.TEXT) "Сообщение…" else "Опишите, что сгенерировать…") },
                 maxLines = 4,
             )
-            IconButton(onClick = { vm.send(input); input = "" }, enabled = !busy) {
+            IconButton(onClick = {
+                val text = buildString {
+                    append(input)
+                    attachedFileText?.let { f -> append("\n\n[Файл: ").append(attachedFileName).append("]\n").append(f) }
+                }
+                vm.sendWithAttachments(text, attachedImages)
+                input = ""
+                attachedImages = emptyList()
+                attachedFileText = null
+                attachedFileName = null
+            }, enabled = !busy) {
                 if (busy) CircularProgressIndicator(Modifier.padding(4.dp))
                 else Icon(Icons.Default.Send, contentDescription = "Отправить")
             }
