@@ -21,12 +21,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import ru.lumen.aigent.data.provider.LlmClient
+import ru.lumen.aigent.domain.model.ModelCategory
 import ru.lumen.aigent.domain.model.ProviderKind
+import ru.lumen.aigent.domain.model.guessCategory
 import ru.lumen.aigent.ui.MainViewModel
+import ru.lumen.aigent.ui.components.ModelEditDialog
+import ru.lumen.aigent.ui.components.categoryLabel
 
 @Composable
 fun ProvidersScreen(vm: MainViewModel) {
@@ -38,13 +43,27 @@ fun ProvidersScreen(vm: MainViewModel) {
     var baseUrl by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
-    var models by remember { mutableStateOf<List<String>>(emptyList()) }
+    var searchQuery by remember { mutableStateOf("") }
+    var categoryFilter by remember { mutableStateOf<ModelCategory?>(null) }
+    var editingModelId by remember { mutableStateOf<String?>(null) }
+
+    // Модели активного (основного) провайдера
+    val activeProvider = settings.providers.firstOrNull { it.id == settings.defaultProviderId }
+    val allModels = settings.models.filter { it.providerId == activeProvider?.id }
+    val filteredModels = remember(allModels, searchQuery, categoryFilter) {
+        allModels.filter { m ->
+            (categoryFilter == null || m.category == categoryFilter) &&
+                (searchQuery.isBlank() ||
+                    m.displayName.contains(searchQuery, ignoreCase = true) ||
+                    m.id.contains(searchQuery, ignoreCase = true))
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
     ) {
-        // --- Существующие провайдеры ---
+        // --- Провайдеры ---
         item { SectionTitle("Провайдеры") }
         items(settings.providers) { p ->
             Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -56,15 +75,14 @@ fun ProvidersScreen(vm: MainViewModel) {
                             scope.launch {
                                 runCatching { LlmClient(p.baseUrl, vm.getApiKey(p.id)).listModels() }
                                     .onSuccess { list ->
-                                        models = list
                                         status = "Загружено моделей: ${list.size}"
-                                        // Сохраняем как текстовые модели этого провайдера
                                         vm.saveModels(
                                             list.map { id ->
                                                 ru.lumen.aigent.domain.model.ModelInfo(
                                                     id = id,
                                                     providerId = p.id,
                                                     displayName = id.substringAfterLast('/'),
+                                                    category = guessCategory(id),
                                                 )
                                             }
                                         )
@@ -80,17 +98,72 @@ fun ProvidersScreen(vm: MainViewModel) {
                 }
             }
         }
-        if (models.isNotEmpty()) {
-            item { SectionTitle("Модели (первые 20)") }
-            items(models.take(20)) { m ->
-                TextButton(onClick = {
-                    vm.setDefault(settings.defaultProviderId, m)
-                    status = "Выбрана модель: $m"
-                }) { Text(if (m == settings.defaultModelId) "★ $m" else m) }
+
+        // --- Модели: поиск + фильтры ---
+        if (allModels.isNotEmpty()) {
+            item {
+                SectionTitle("Модели (${allModels.size})")
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Поиск модели…") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Row(Modifier.padding(vertical = 8.dp)) {
+                    FilterChip(
+                        selected = categoryFilter == null,
+                        onClick = { categoryFilter = null },
+                        label = { Text("Все") },
+                    )
+                    ModelCategory.values().forEach { cat ->
+                        FilterChip(
+                            selected = categoryFilter == cat,
+                            onClick = { categoryFilter = if (categoryFilter == cat) null else cat },
+                            label = { Text(categoryLabel(cat)) },
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+                }
+                Text(
+                    "Показано: ${filteredModels.size}. Нажмите на модель — выбрать основной; ⚙ — настроить.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            items(filteredModels, key = { it.id }) { m ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                ) {
+                    TextButton(
+                        onClick = {
+                            vm.setDefault(activeProvider!!.id, m.id)
+                            status = "Основная модель: ${m.displayName}"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            buildString {
+                                if (m.id == settings.defaultModelId) append("★ ")
+                                append(ru.lumen.aigent.ui.components.modelLabel(m))
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                    TextButton(onClick = { editingModelId = m.id }) { Text("⚙") }
+                }
+            }
+        } else {
+            item {
+                Text(
+                    "Модели не загружены. Нажмите «Загрузить модели» у провайдера.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
 
-        // --- Добавление нового ---
+        // --- Добавление провайдера ---
         item { SectionTitle("Добавить провайдера") }
         item {
             Column {
@@ -134,6 +207,20 @@ fun ProvidersScreen(vm: MainViewModel) {
                     Text(status, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
                 }
             }
+        }
+    }
+
+    // Диалог настройки модели
+    editingModelId?.let { mid ->
+        allModels.firstOrNull { it.id == mid }?.let { model ->
+            ModelEditDialog(
+                model = model,
+                onSave = { updated ->
+                    vm.updateModelInfo(updated)
+                    editingModelId = null
+                },
+                onDismiss = { editingModelId = null },
+            )
         }
     }
 }

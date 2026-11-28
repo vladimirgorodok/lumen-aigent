@@ -429,21 +429,32 @@ class MainViewModel(
     fun setDefaultMediaModel(modelId: String) =
         settingsRepo.update { it.copy(defaultMediaModelId = modelId) }
 
-    /** Сохраняет модели провайдера с настройками отображения. */
-    fun saveModels(models: List<ru.lumen.aigent.domain.model.ModelInfo>) =
-        settingsRepo.update { it.copy(models = (it.models.filterNot { m -> m.providerId == models.firstOrNull()?.providerId }) + models) }
-
-    /** Обновляет отображение одной модели (бейдж/цена/бесплатная). */
-    fun updateModelDisplay(modelId: String, badge: String?, price: Double?, isFree: Boolean?) =
+    /** Сохраняет модели провайдера (полный список после загрузки с сервера). */
+    fun saveModels(models: List<ru.lumen.aigent.domain.model.ModelInfo>) {
+        if (models.isEmpty()) return
+        val pid = models.first().providerId
         settingsRepo.update { s ->
-            s.copy(models = s.models.map { m ->
-                if (m.id == modelId) m.copy(
-                    badge = badge ?: m.badge,
-                    pricePerMillion = price ?: m.pricePerMillion,
-                    isFree = isFree ?: m.isFree,
+            // Сохраняем пользовательские настройки уже известных моделей этого провайдера
+            val known = s.models.filter { it.providerId == pid }.associateBy { it.id }
+            val merged = models.map { m ->
+                val old = known[m.id]
+                if (old != null) m.copy(
+                    category = old.category,          // категория, исправленная пользователем, важнее
+                    badge = old.badge,
+                    pricePerMillion = old.pricePerMillion,
+                    isFree = old.isFree,
                 ) else m
-            })
+            }
+            s.copy(models = s.models.filterNot { it.providerId == pid } + merged)
         }
+    }
+
+    /** Обновляет одну модель (из ⚙-диалога). */
+    fun updateModelInfo(updated: ru.lumen.aigent.domain.model.ModelInfo) =
+        settingsRepo.update { s ->
+            s.copy(models = s.models.map { if (it.id == updated.id && it.providerId == updated.providerId) updated else it })
+        }
+    // (старый updateModelDisplay удалён — заменён на updateModelInfo)
 
     /** Импорт провайдеров из JSON. Ключи из файла сохраняются в защищённое хранилище. */
     fun importProviders(text: String): Int {

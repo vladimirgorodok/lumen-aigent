@@ -20,8 +20,6 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -92,51 +90,34 @@ fun ChatScreen(vm: MainViewModel) {
             }
         }
 
-        // --- Выбор модели с отображением цены/бейджа ---
+        // --- Выбор модели с поиском (диалог на сотни моделей) ---
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box {
-                TextButton(onClick = { showModelPicker = true }) {
-                    val currentModel = if (category == ModelCategory.TEXT) settings.defaultModelId else settings.defaultMediaModelId
-                    val info = vm.modelsForChat(category).firstOrNull { it.id == currentModel }
-                    Text(
-                        when {
-                            info == null -> "Выбрать модель ▾"
-                            else -> buildString {
-                                if (info.badge.isNotBlank()) append("${info.badge} ")
-                                append(info.displayName)
-                                if (info.isFree) append(" · FREE")
-                                info.pricePerMillion?.let { append(" · ₽${it}/М") }
-                            }
-                        }
-                    )
-                }
-                DropdownMenu(expanded = showModelPicker, onDismissRequest = { showModelPicker = false }) {
-                    val models = vm.modelsForChat(category)
-                    if (models.isEmpty()) {
-                        DropdownMenuItem(text = { Text("Нет моделей этой категории — настройте в «Провайдерах»") }, onClick = {})
-                    }
-                    models.forEach { m ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(buildString {
-                                    if (m.badge.isNotBlank()) append("${m.badge} ")
-                                    append(m.displayName)
-                                    if (m.isFree) append(" · FREE")
-                                    m.pricePerMillion?.let { append(" · ₽$it/М") }
-                                })
-                            },
-                            onClick = {
-                                if (category == ModelCategory.TEXT) vm.setDefault(settings.defaultProviderId, m.id)
-                                else vm.setDefaultMediaModel(m.id)
-                                showModelPicker = false
-                            },
-                        )
-                    }
-                }
+            TextButton(onClick = { showModelPicker = true }) {
+                val currentModel = if (category == ModelCategory.TEXT) settings.defaultModelId else settings.defaultMediaModelId
+                val info = vm.modelsForChat(category).firstOrNull { it.id == currentModel }
+                Text(
+                    when {
+                        info == null -> "Выбрать модель (${vm.modelsForChat(category).size}) ▾"
+                        else -> ru.lumen.aigent.ui.components.modelLabel(info) + " ▾"
+                    },
+                    maxLines = 1,
+                )
             }
+        }
+        if (showModelPicker) {
+            ru.lumen.aigent.ui.components.ModelPickerDialog(
+                models = vm.modelsForChat(category),
+                selectedId = if (category == ModelCategory.TEXT) settings.defaultModelId else settings.defaultMediaModelId,
+                onSelect = { m ->
+                    if (category == ModelCategory.TEXT) vm.setDefault(settings.defaultProviderId, m.id)
+                    else vm.setDefaultMediaModel(m.id)
+                    showModelPicker = false
+                },
+                onDismiss = { showModelPicker = false },
+            )
         }
 
         // --- История диалогов (раскрывающаяся) ---

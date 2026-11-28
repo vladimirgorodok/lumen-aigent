@@ -41,6 +41,20 @@ enum class ModelCategory {
     SPEECH,
 }
 
+/** Эвристическая классификация модели по её id (пользователь может поправить через ⚙). */
+fun guessCategory(modelId: String): ModelCategory {
+    val s = modelId.lowercase()
+    return when {
+        listOf("video", "sora", "veo", "kling", "runway", "pika", "luma").any { it in s } -> ModelCategory.VIDEO
+        listOf("tts", "speech", "audio", "voice", "transcribe", "whisper", "voxtral").any { it in s } -> ModelCategory.SPEECH
+        listOf(
+            "image", "recraft", "flux", "dall", "stable", "sd3", "sdxl",
+            "imagen", "kandinsky", "banana", "seedream", "ideogram", "photon",
+        ).any { it in s } -> ModelCategory.IMAGE
+        else -> ModelCategory.TEXT
+    }
+}
+
 /** Модель, доступная у провайдера. */
 @Serializable
 data class ModelInfo(

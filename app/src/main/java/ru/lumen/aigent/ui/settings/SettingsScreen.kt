@@ -38,7 +38,6 @@ fun SettingsScreen(vm: MainViewModel) {
     var searchKey by remember { mutableStateOf("") }
     var importText by remember { mutableStateOf("") }
     var importResult by remember { mutableStateOf("") }
-    var editingModelId by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)
@@ -80,83 +79,11 @@ fun SettingsScreen(vm: MainViewModel) {
 
         // --- Конфигуратор моделей ---
         Text("Модели: отображение в чате", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
-        if (settings.models.isEmpty()) {
-            Text(
-                "Модели появятся после настройки провайдера (кнопка «Проверить» подтягивает список).",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        settings.models.forEach { m ->
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    buildString {
-                        if (m.badge.isNotBlank()) append("${m.badge} ")
-                        append(m.displayName)
-                        append(" · ${categoryLabel(m.category)}")
-                    },
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                TextButton(onClick = { editingModelId = m.id }) { Text("⚙") }
-            }
-        }
-        editingModelId?.let { modelId ->
-            val model = settings.models.firstOrNull { it.id == modelId }
-            if (model != null) {
-                AlertDialog(
-                    onDismissRequest = { editingModelId = null },
-                    title = { Text(model.displayName) },
-                    text = {
-                        var badge by remember { mutableStateOf(model.badge) }
-                        var price by remember { mutableStateOf(model.pricePerMillion?.toString() ?: "") }
-                        var free by remember { mutableStateOf(model.isFree) }
-                        var category by remember { mutableStateOf(model.category) }
-                        Column {
-                            OutlinedTextField(value = badge, onValueChange = { badge = it }, label = { Text("Пиктограмма (emoji)") })
-                            OutlinedTextField(
-                                value = price, onValueChange = { price = it },
-                                label = { Text("Цена ₽/1М токенов (пусто — скрыть)") },
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Бесплатная", Modifier.weight(1f))
-                                Switch(checked = free, onCheckedChange = { free = it })
-                            }
-                            Text("Категория", style = MaterialTheme.typography.bodySmall)
-                            Row {
-                                ModelCategory.values().forEach { cat ->
-                                    FilterChip(
-                                        selected = category == cat,
-                                        onClick = { category = cat },
-                                        label = { Text(categoryLabel(cat)) },
-                                        modifier = Modifier.padding(end = 4.dp),
-                                    )
-                                }
-                            }
-                            TextButton(onClick = {
-                                vm.updateModelDisplay(
-                                    modelId = modelId,
-                                    badge = badge,
-                                    price = price.toDoubleOrNull(),
-                                    isFree = free,
-                                )
-                                // Смена категории: пересохраняем модель целиком
-                                if (category != model.category) {
-                                    vm.saveModels(
-                                        settings.models.filter { it.id != modelId } +
-                                            model.copy(category = category, badge = badge, pricePerMillion = price.toDoubleOrNull(), isFree = free)
-                                    )
-                                }
-                                editingModelId = null
-                            }) { Text("Сохранить") }
-                        }
-                    },
-                    confirmButton = {},
-                    dismissButton = { TextButton(onClick = { editingModelId = null }) { Text("Закрыть") } },
-                )
-            }
-        }
-
+        Text(
+            "Настройка ⚙ перенесена на экран «Провайдеры»: поиск, фильтры по категориям, ⚙ у каждой модели.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         // --- Импорт/экспорт (навыки + провайдеры) ---
         Text("Импорт (навыки или провайдеры, JSON)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
         OutlinedTextField(
