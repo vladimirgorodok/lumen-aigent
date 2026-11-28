@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -15,6 +16,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -179,6 +181,46 @@ fun SettingsScreen(vm: MainViewModel) {
         }
         if (importResult.isNotBlank()) {
             Text(importResult, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+
+        // --- Обучение LumenAI ---
+        Text("🧠 Обучение LumenAI", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+        val stats by vm.learningStats.collectAsState()
+        val proposals by vm.proposals.collectAsState()
+        val reflecting by vm.reflecting.collectAsState()
+        val reflectionMessage by vm.reflectionMessage.collectAsState()
+
+        LaunchedEffect(Unit) { vm.loadLearning() }
+
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text("Записывать эпизоды чатов в дневник", modifier = Modifier.weight(1f))
+            Switch(checked = settings.learningEnabled, onCheckedChange = { vm.setLearningEnabled(it) })
+        }
+        Text(
+            "Эпизодов: ${stats.first} (оценено: ${stats.second}). Оценивайте ответы 👍/👎/✏️ в чате — из них растёт навык и датасет.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { vm.runReflection() }, enabled = !reflecting) {
+                Text(if (reflecting) "Анализирую…" else "Запустить рефлексию")
+            }
+            reflectionMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+        proposals.forEach { p ->
+            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Column(Modifier.padding(10.dp)) {
+                    Text(
+                        if (p.type == "skill") "🧩 Навык: ${p.title}" else "📝 Правка промпта",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(p.content.take(250), style = MaterialTheme.typography.bodySmall, maxLines = 6)
+                    Row {
+                        TextButton(onClick = { vm.acceptProposal(p.id) }) { Text("✓ Принять") }
+                        TextButton(onClick = { vm.rejectProposal(p.id) }) { Text("✕ Отклонить") }
+                    }
+                }
+            }
         }
 
         // --- Системный промпт ---

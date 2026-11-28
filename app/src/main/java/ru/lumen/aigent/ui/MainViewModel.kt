@@ -14,7 +14,10 @@ import kotlinx.serialization.json.put
 import ru.lumen.aigent.BuildConfig
 import ru.lumen.aigent.data.db.AppDatabase
 import ru.lumen.aigent.data.db.ConversationEntity
+import ru.lumen.aigent.data.db.LearningEpisodeEntity
+import ru.lumen.aigent.data.db.LearningProposalEntity
 import ru.lumen.aigent.data.db.MessageEntity
+import ru.lumen.aigent.domain.learning.LearningManager
 import ru.lumen.aigent.data.media.MediaClient
 import ru.lumen.aigent.data.provider.LlmClient
 import ru.lumen.aigent.data.settings.AppSettings
@@ -155,7 +158,8 @@ class MainViewModel(
             try {
                 // Сохраняем сообщение пользователя
                 ensureConversation(userText)
-                persistMessage("user", userText)
+                val userMsgId = persistMessage("user", userText)
+                var assistantMsgId = 0L
 
                 ag.run(userText).collect { event ->
                     when (event) {
@@ -165,11 +169,26 @@ class MainViewModel(
                         is AgentEvent.ToolResult ->
                             _toolLog.value += "→ ${event.toolName}: ${event.result.take(120)}"
                         is AgentEvent.Error -> _error.value = event.message
-                        is AgentEvent.Finished -> {
-                            persistMessage("assistant", _chatText.value)
+                        AgentEvent.Finished -> {
+                            assistantMsgId = persistMessage("assistant", _chatText.value)
                         }
                     }
                 }
+
+                // Дневник обучения: агент записывает эпизод (если включено)
+                if (settings.value.learningEnabled && assistantMsgId > 0) {
+                    db.learningDao().insertEpisode(
+                        LearningEpisodeEntity(
+                            conversationId = currentConversationId,
+                            userMessageId = userMsgId,
+                            assistantMessageId = assistantMsgId,
+                            userText = userText,
+                            assistantText = _chatText.value,
+                        )
+                    )
+                    _learningStats.value = learningStats()
+                }
+
                 // Перезагружаем историю из БД после завершения
                 _history.value = db.chatDao().messages(currentConversationId)
             } catch (e: Exception) {
@@ -233,12 +252,162 @@ class MainViewModel(
         }
     }
 
-    private suspend fun persistMessage(role: String, content: String) {
-        if (content.isBlank() || currentConversationId == 0L) return
-        db.chatDao().insertMessage(
+    private suspend fun persistMessage(role: String, content: String): Long {
+        if (content.isBlank() || currentConversationId == 0L) return 0
+        val id = db.chatDao().insertMessage(
             MessageEntity(conversationId = currentConversationId, role = role, content = content)
         )
         db.chatDao().touchConversation(currentConversationId, System.currentTimeMillis(), "")
+        return id
+    }
+
+    // ---- Обучение (Этап A: дневник + рефлексия) ----
+
+    private val learningManager = LearningManager(db)
+
+    /** Статистика дневника: всего эпизодов / с оценкой. */
+    private suspend fun learningStats(): Pair<Int, Int> =
+        db.learningDao().count() to db.learningDao().ratedCount()
+
+    private val _learningStats = MutableStateFlow(0 to 0)
+    val learningStats: StateFlow<Pair<Int, Int>> = _learningStats
+
+    /** Предложения рефлексии, ожидающие решения. */
+    private val _proposals = MutableStateFlow<List<LearningProposalEntity>>(emptyList())
+    val proposals: StateFlow<List<LearningProposalEntity>> = _proposals
+
+    private val _reflecting = MutableStateFlow(false)
+    val reflecting: StateFlow<Boolean> = _reflecting
+
+    private val _reflectionMessage = MutableStateFlow<String?>(null)
+    val reflectionMessage: StateFlow<String?> = _reflectionMessage
+
+    fun loadLearning() {
+        viewModelScope.launch {
+            _learningStats.value = learningStats()
+            _proposals.value = db.learningDao().pendingProposals()
+        }
+    }
+
+    fun setLearningEnabled(enabled: Boolean) =
+        settingsRepo.update { it.copy(learningEnabled = enabled) }
+
+    /** Оценка ответа (👍/👎) — обновляет или создаёт эпизод. */
+    fun rateMessage(assistantMessageId: Long, rating: Int) {
+        viewModelScope.launch {
+            val dao = db.learningDao()
+            if (dao.episodeByAssistantMessage(assistantMessageId) != null) {
+                dao.rate(assistantMessageId, rating)
+            } else {
+                addEpisodeForMessage(assistantMessageId) { userText, assistantText, cid, uid, aid ->
+                    LearningEpisodeEntity(
+                        conversationId = cid,
+                        userMessageId = uid,
+                        assistantMessageId = aid,
+                        userText = userText,
+                        assistantText = assistantText,
+                        rating = rating,
+                    )
+                }
+            }
+            _learningStats.value = learningStats()
+        }
+    }
+
+    /** Правка пользователя: «как надо было ответить». */
+    fun correctMessage(assistantMessageId: Long, correction: String) {
+        viewModelScope.launch {
+            val dao = db.learningDao()
+            if (dao.episodeByAssistantMessage(assistantMessageId) != null) {
+                dao.correct(assistantMessageId, correction)
+            } else {
+                addEpisodeForMessage(assistantMessageId) { userText, assistantText, cid, uid, aid ->
+                    LearningEpisodeEntity(
+                        conversationId = cid,
+                        userMessageId = uid,
+                        assistantMessageId = aid,
+                        userText = userText,
+                        assistantText = assistantText,
+                        rating = 1,
+                        correction = correction,
+                    )
+                }
+            }
+            _learningStats.value = learningStats()
+        }
+    }
+
+    /** Создаёт эпизод по сообщению из истории (если агента-автозаписи не было). */
+    private suspend fun addEpisodeForMessage(
+        assistantMessageId: Long,
+        build: (userText: String, assistantText: String, cid: Long, uid: Long, aid: Long) -> LearningEpisodeEntity,
+    ) {
+        val msgs = db.chatDao().messages(currentConversationId)
+        val idx = msgs.indexOfFirst { it.id == assistantMessageId }
+        if (idx <= 0) return
+        val userMsg = msgs.subList(0, idx).lastOrNull { it.role == "user" } ?: return
+        val assistantMsg = msgs[idx]
+        db.learningDao().insertEpisode(
+            build(userMsg.content, assistantMsg.content, currentConversationId, userMsg.id, assistantMsg.id)
+        )
+    }
+
+    /** Запускает рефлексию: анализ эпизодов → предложения навыков и правок промпта. */
+    fun runReflection() {
+        val s = settings.value
+        val provider = s.providers.firstOrNull { it.id == s.defaultProviderId }
+        if (provider == null || s.defaultModelId.isBlank()) {
+            _reflectionMessage.value = "Нужен настроенный провайдер и модель"
+            return
+        }
+        _reflecting.value = true
+        _reflectionMessage.value = null
+        viewModelScope.launch {
+            try {
+                val proposals = learningManager.reflect(
+                    baseUrl = provider.baseUrl,
+                    apiKey = settingsRepo.getApiKey(provider.id),
+                    model = s.defaultModelId,
+                    systemPrompt = s.systemPrompt,
+                )
+                _proposals.value = db.learningDao().pendingProposals()
+                settingsRepo.update { it.copy(lastReflectionAt = System.currentTimeMillis()) }
+                _reflectionMessage.value = "Предложений: ${proposals.size}"
+            } catch (e: Exception) {
+                _reflectionMessage.value = "Ошибка рефлексии: ${e.message}"
+            } finally {
+                _reflecting.value = false
+            }
+        }
+    }
+
+    /** Принять предложение: навык устанавливается, промпт-дополнение добавляется. */
+    fun acceptProposal(proposalId: Long) {
+        viewModelScope.launch {
+            val p = _proposals.value.firstOrNull { it.id == proposalId } ?: return@launch
+            when (p.type) {
+                "skill" -> skillsRepo.install(
+                    ru.lumen.aigent.data.skills.Skill(
+                        id = "auto_${System.currentTimeMillis()}",
+                        name = p.title,
+                        description = "Предложено самообучением",
+                        instruction = p.content,
+                    )
+                )
+                "prompt" -> settingsRepo.update {
+                    it.copy(systemPrompt = (it.systemPrompt + "\n\n" + p.content).trim())
+                }
+            }
+            db.learningDao().setProposalStatus(proposalId, "accepted")
+            _proposals.value = db.learningDao().pendingProposals()
+        }
+    }
+
+    fun rejectProposal(proposalId: Long) {
+        viewModelScope.launch {
+            db.learningDao().setProposalStatus(proposalId, "rejected")
+            _proposals.value = db.learningDao().pendingProposals()
+        }
     }
 
     // ---- Провайдеры ----

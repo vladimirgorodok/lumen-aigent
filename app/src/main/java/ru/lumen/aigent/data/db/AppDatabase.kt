@@ -56,9 +56,19 @@ interface ChatDao {
     suspend fun deleteMessages(cid: Long)
 }
 
-@Database(entities = [ConversationEntity::class, MessageEntity::class], version = 1, exportSchema = false)
+@Database(
+    entities = [
+        ConversationEntity::class,
+        MessageEntity::class,
+        LearningEpisodeEntity::class,
+        LearningProposalEntity::class,
+    ],
+    version = 2,
+    exportSchema = false,
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
+    abstract fun learningDao(): LearningDao
 
     companion object {
         @Volatile private var instance: AppDatabase? = null
@@ -69,7 +79,10 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "lumen.db",
-                ).build().also { instance = it }
+                )
+                    // v0.x: при смене схемы история пересоздаётся (приложение ещё не в релизе)
+                    .fallbackToDestructiveMigration()
+                    .build().also { instance = it }
             }
     }
 }

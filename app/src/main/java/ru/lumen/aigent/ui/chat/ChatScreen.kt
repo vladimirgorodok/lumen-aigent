@@ -56,6 +56,8 @@ fun ChatScreen(vm: MainViewModel) {
     var input by remember { mutableStateOf("") }
     var showModelPicker by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
+    var correctingId by remember { mutableStateOf<Long?>(null) }
+    var correctionText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) { vm.loadConversations() }
@@ -172,7 +174,24 @@ fun ChatScreen(vm: MainViewModel) {
             }
             items(history) { msg ->
                 if (msg.role == "assistant") {
-                    MarkdownText(markdown = msg.content)
+                    Column {
+                        MarkdownText(markdown = msg.content)
+                        // Обратная связь для дневника обучения
+                        Row {
+                            TextButton(
+                                onClick = { vm.rateMessage(msg.id, 1) },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) { Text("👍") }
+                            TextButton(
+                                onClick = { vm.rateMessage(msg.id, -1) },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) { Text("👎") }
+                            TextButton(
+                                onClick = { correctingId = msg.id },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) { Text("✏️ Исправить") }
+                        }
+                    }
                 } else {
                     MessageBubble(role = msg.role, text = msg.content)
                 }
@@ -219,6 +238,35 @@ fun ChatScreen(vm: MainViewModel) {
                 else Icon(Icons.Default.Send, contentDescription = "Отправить")
             }
         }
+    }
+
+    // Диалог правки ответа (для дневника обучения)
+    correctingId?.let { msgId ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { correctingId = null },
+            title = { Text("Как надо было ответить?") },
+            text = {
+                OutlinedTextField(
+                    value = correctionText,
+                    onValueChange = { correctionText = it },
+                    minLines = 4,
+                    placeholder = { Text("Ваш вариант ответа — агент учтёт это в обучении") },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (correctionText.isNotBlank()) vm.correctMessage(msgId, correctionText)
+                        correctionText = ""
+                        correctingId = null
+                    },
+                    enabled = correctionText.isNotBlank(),
+                ) { Text("Сохранить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { correctingId = null }) { Text("Отмена") }
+            },
+        )
     }
 }
 

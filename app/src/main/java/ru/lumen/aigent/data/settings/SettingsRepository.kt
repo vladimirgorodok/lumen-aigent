@@ -46,6 +46,10 @@ data class AppSettings(
     val systemPrompt: String = "Ты — полезный ассистент по разработке приложений. Отвечай кратко и по делу.",
     val search: SearchSettings = SearchSettings(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** Дневник обучения: агент записывает эпизоды чатов для рефлексии/датасета. */
+    val learningEnabled: Boolean = true,
+    /** Время последней «рефлексии» (мс). */
+    val lastReflectionAt: Long = 0,
     /** Включённые навыки (id). */
     val enabledSkills: List<String> = emptyList(),
     /** Репозиторий обновлений: owner/repo для проверки GitHub Releases. */
