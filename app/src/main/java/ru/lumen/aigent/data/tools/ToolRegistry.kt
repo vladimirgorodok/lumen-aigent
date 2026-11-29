@@ -19,12 +19,17 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** Реестр всех инструментов агента. Выполняет tool_calls от модели. */
-class ToolRegistry(private val context: Context, private val searchTool: WebSearchTool?) {
+class ToolRegistry(
+    private val context: Context,
+    private val searchTool: WebSearchTool?,
+    /** Таймаут HTTP-инструмента, сек (берётся из настроек провайдера). */
+    readTimeoutSec: Long = 60,
+) {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val http = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
         .build()
 
     private val filesDir = File(context.filesDir, "agent_files").apply { mkdirs() }
