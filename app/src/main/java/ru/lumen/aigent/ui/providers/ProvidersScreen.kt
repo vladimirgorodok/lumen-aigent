@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +46,7 @@ fun ProvidersScreen(vm: MainViewModel, onBack: () -> Unit = {}) {
     var searchQuery by remember { mutableStateOf("") }
     var categoryFilter by remember { mutableStateOf<ModelCategory?>(null) }
     var editingModelId by remember { mutableStateOf<String?>(null) }
+    var editingProviderId by remember { mutableStateOf<String?>(null) }
 
     // Модели активного (основного) провайдера
     val activeProvider = settings.providers.firstOrNull { it.id == settings.defaultProviderId }
@@ -74,15 +76,18 @@ fun ProvidersScreen(vm: MainViewModel, onBack: () -> Unit = {}) {
         ) {
             // --- Провайдеры ---
             item { SectionTitle("Провайдеры") }
-            items(settings.providers) { p ->
+            items(settings.providers.sortedBy { it.order }, key = { it.id }) { p ->
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Column(Modifier.padding(12.dp)) {
-                        Text(p.name, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${p.icon} ${p.name}".trim(),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
                         Text(p.baseUrl, style = MaterialTheme.typography.bodySmall)
                         Row {
                             TextButton(onClick = {
                                 scope.launch {
-                                    runCatching { LlmClient(p.baseUrl, vm.getApiKey(p.id)).listModelsDetailed() }
+                                    runCatching { LlmClient(p.baseUrl, vm.getApiKey(p.id), p.timeoutSec.toLong()).listModelsDetailed() }
                                         .onSuccess { list ->
                                             status = "Загружено моделей: ${list.size}"
                                             vm.saveModels(list.map { it.copy(providerId = p.id) })
@@ -93,7 +98,13 @@ fun ProvidersScreen(vm: MainViewModel, onBack: () -> Unit = {}) {
                             TextButton(onClick = { vm.setDefault(p.id, settings.defaultModelId) }) {
                                 Text(if (settings.defaultProviderId == p.id) "★ По умолчанию" else "Сделать основным")
                             }
+                            TextButton(onClick = { editingProviderId = p.id }) { Text("⚙") }
                             TextButton(onClick = { vm.removeProvider(p.id) }) { Text("Удалить") }
+                        }
+                        Row {
+                            TextButton(onClick = { vm.moveProvider(p.id, up = true) }) { Text("↑ выше") }
+                            TextButton(onClick = { vm.moveProvider(p.id, up = false) }) { Text("↓ ниже") }
+                            Text("приоритет: ${p.order}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp))
                         }
                     }
                 }
@@ -224,6 +235,73 @@ fun ProvidersScreen(vm: MainViewModel, onBack: () -> Unit = {}) {
             )
         }
     }
+
+    // Диалог настройки провайдера
+    editingProviderId?.let { pid ->
+        settings.providers.firstOrNull { it.id == pid }?.let { p ->
+            ProviderEditDialog(
+                provider = p,
+                onSave = { updated ->
+                    vm.updateProvider(updated)
+                    editingProviderId = null
+                },
+                onDismiss = { editingProviderId = null },
+            )
+        }
+    }
+}
+
+/**
+ * Диалог настройки провайдера: название, emoji-иконка, base URL, таймаут.
+ */
+@Composable
+private fun ProviderEditDialog(
+    provider: ru.lumen.aigent.domain.model.Provider,
+    onSave: (ru.lumen.aigent.domain.model.Provider) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf(provider.name) }
+    var icon by remember { mutableStateOf(provider.icon) }
+    var baseUrl by remember { mutableStateOf(provider.baseUrl) }
+    var timeout by remember { mutableStateOf(provider.timeoutSec.toString()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("⚙ ${provider.name}") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it },
+                    label = { Text("Название") }, singleLine = true,
+                )
+                OutlinedTextField(
+                    value = icon, onValueChange = { icon = it },
+                    label = { Text("Иконка (emoji)") }, singleLine = true,
+                )
+                OutlinedTextField(
+                    value = baseUrl, onValueChange = { baseUrl = it },
+                    label = { Text("Base URL") }, singleLine = true,
+                )
+                OutlinedTextField(
+                    value = timeout, onValueChange = { timeout = it },
+                    label = { Text("Таймаут ответа, сек") }, singleLine = true,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(
+                    provider.copy(
+                        name = name.ifBlank { provider.name },
+                        icon = icon,
+                        baseUrl = baseUrl.ifBlank { provider.baseUrl },
+                        timeoutSec = timeout.toIntOrNull()?.takeIf { it in 10..3600 } ?: provider.timeoutSec,
+                    )
+                )
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
 }
 
 @Composable

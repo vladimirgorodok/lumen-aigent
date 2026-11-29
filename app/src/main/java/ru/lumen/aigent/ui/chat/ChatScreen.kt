@@ -18,8 +18,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircleOutline
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +57,7 @@ fun ChatScreen(vm: MainViewModel, onOpenProviders: () -> Unit = {}) {
 
     var input by remember { mutableStateOf("") }
     var showModelPicker by remember { mutableStateOf(false) }
+    var showChatSettings by remember { mutableStateOf(false) }
     var correctingId by remember { mutableStateOf<Long?>(null) }
     var correctionText by remember { mutableStateOf("") }
     // Вложения: data-URL картинок и имена файлов (файлы читаются текстом)
@@ -122,7 +123,10 @@ fun ChatScreen(vm: MainViewModel, onOpenProviders: () -> Unit = {}) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = { showModelPicker = true }) {
+            TextButton(
+                onClick = { showModelPicker = true },
+                modifier = Modifier.weight(1f),
+            ) {
                 val currentModel = if (category == ModelCategory.TEXT) settings.defaultModelId else settings.defaultMediaModelId
                 val info = vm.modelsForChat(category).firstOrNull { it.id == currentModel }
                 Text(
@@ -132,6 +136,9 @@ fun ChatScreen(vm: MainViewModel, onOpenProviders: () -> Unit = {}) {
                     },
                     maxLines = 1,
                 )
+            }
+            IconButton(onClick = { showChatSettings = true }) {
+                Icon(Icons.Default.Tune, contentDescription = "Настройки чата")
             }
         }
         if (showModelPicker) {
@@ -263,6 +270,34 @@ fun ChatScreen(vm: MainViewModel, onOpenProviders: () -> Unit = {}) {
                 if (busy) CircularProgressIndicator(Modifier.padding(4.dp))
                 else Icon(Icons.Default.Send, contentDescription = "Отправить")
             }
+        }
+    }
+
+    // Диалог настроек отдельного чата
+    if (showChatSettings) {
+        val conv = vm.currentConversation()
+        if (conv == null) {
+            // Чат ещё не создан — объясняем
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showChatSettings = false },
+                title = { Text("🎛 Настройки чата") },
+                text = { Text("Чат ещё не создан. Отправьте первое сообщение — после этого можно настроить модель, промпт и параметры для этого диалога.") },
+                confirmButton = { TextButton(onClick = { showChatSettings = false }) { Text("Понятно") } },
+            )
+        } else {
+            ru.lumen.aigent.ui.components.ChatSettingsDialog(
+                conv = conv,
+                settings = settings,
+                onSave = { p, t, mt, pid, mid ->
+                    vm.saveChatSettings(p, t, mt, pid, mid)
+                    showChatSettings = false
+                },
+                onReset = {
+                    vm.saveChatSettings(null, null, null, null, null)
+                    showChatSettings = false
+                },
+                onDismiss = { showChatSettings = false },
+            )
         }
     }
 
