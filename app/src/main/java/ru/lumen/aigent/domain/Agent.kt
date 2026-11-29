@@ -27,11 +27,13 @@ class Agent(
     private val modelOverride: String? = null,
     /** Параметры генерации (чат → модель → глобальные, считает вызывающий). */
     private val gen: LlmClient.GenParams? = null,
+    /** История прошлых ходов (из БД), чтобы агент помнил контекст диалога. */
+    initialHistory: List<ChatMessage> = emptyList(),
 ) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    private val _messages = MutableStateFlow(initialHistory)
     val messages: StateFlow<List<ChatMessage>> = _messages
 
     private val _busy = MutableStateFlow(false)

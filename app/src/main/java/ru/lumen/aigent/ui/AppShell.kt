@@ -141,7 +141,9 @@ fun AppShell(
                         SwipeToDeleteRow(onDelete = { vm.deleteConversation(c.id) }) {
                             SessionRow(
                                 title = c.title,
+                                pinned = c.pinned,
                                 onClick = { vm.openConversation(c.id); drawerOpen = false },
+                                onTogglePin = { vm.togglePinned(c.id, !c.pinned) },
                             )
                         }
                     }
@@ -176,17 +178,22 @@ private fun SwipeToDeleteRow(onDelete: () -> Unit, content: @Composable () -> Un
 }
 
 @Composable
-private fun SessionRow(title: String, onClick: () -> Unit) {
+private fun SessionRow(title: String, pinned: Boolean, onClick: () -> Unit, onTogglePin: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
         ),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
-        Text(
-            title.ifBlank { "Новый чат" },
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                (if (pinned) "📌 " else "") + title.ifBlank { "Новый чат" },
+                maxLines = 1,
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+            IconButton(onClick = onTogglePin) {
+                Text(if (pinned) "📌" else "📍", style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
