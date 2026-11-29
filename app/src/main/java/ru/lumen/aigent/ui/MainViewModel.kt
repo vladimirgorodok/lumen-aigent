@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -31,8 +32,10 @@ import ru.lumen.aigent.data.tools.WebSearchTool
 import ru.lumen.aigent.data.update.UpdateChecker
 import ru.lumen.aigent.domain.Agent
 import ru.lumen.aigent.domain.AgentEvent
+import ru.lumen.aigent.domain.model.ChatMessage
 import ru.lumen.aigent.domain.model.ModelCategory
 import ru.lumen.aigent.domain.model.ProviderKind
+import ru.lumen.aigent.domain.model.Role
 
 class MainViewModel(
     private val settingsRepo: SettingsRepository,
@@ -160,7 +163,7 @@ class MainViewModel(
             it != ExternalSearchEngine.NONE && settingsRepo.getApiKey("external_search").isNotBlank()
         }?.let { WebSearchTool(it, settingsRepo.getApiKey("external_search"), s.search.maxResults) }
 
-        val registry = ToolRegistry(appContext, externalSearch)
+        val registry = ToolRegistry(appContext, externalSearch, provider.timeoutSec.toLong())
 
         // Настройки текущего чата (если уже сохранён) имеют приоритет
         val conv = conversations.value.firstOrNull { it.id == currentConversationId }
@@ -189,8 +192,24 @@ class MainViewModel(
             topP = modelInfo?.topP ?: s.generation.topP,
         )
 
+        // История прошлых ходов из БД → агент помнит контекст диалога
+        // (system/tool не восстанавливаем, только текст user/assistant)
+        val priorHistory = if (currentConversationId != 0L) {
+            _history.value.mapNotNull { m ->
+                when (m.role) {
+                    "user" -> ChatMessage(role = Role.USER, content = m.content)
+                    "assistant" -> ChatMessage(role = Role.ASSISTANT, content = m.content)
+                    else -> null
+                }
+            }
+        } else emptyList()
+
         // Новая модель/настройки — пересоздаём агента (он фиксирует systemPrompt при создании)
-        agent = Agent(client, effective, registry, modelOverride = chatModel, gen = gen)
+        agent = Agent(
+            client, effective, registry,
+            modelOverride = chatModel, gen = gen,
+            initialHistory = priorHistory,
+        )
         val ag = agent!!
 
         _busy.value = true
@@ -198,9 +217,9 @@ class MainViewModel(
         _chatText.value = "" // чистим стриминг-пузырь от прошлого ответа — иначе «двойной ответ»
         viewModelScope.launch {
             try {
-                // Сохраняем сообщение пользователя
+                // Сохраняем сообщение пользователя (с вложениями-картинками для отображения)
                 ensureConversation(userText)
-                val userMsgId = persistMessage("user", userText)
+                val userMsgId = persistMessage("user", userText, images)
                 var assistantMsgId = 0L
                 var streamed = ""
 
@@ -333,10 +352,110 @@ class MainViewModel(
     fun currentConversation(): ConversationEntity? =
         conversations.value.firstOrNull { it.id == currentConversationId }
 
-    private suspend fun persistMessage(role: String, content: String): Long {
+    // ---- Действия над сообщениями и чатами (v0.6.0) ----
+
+    /** Правка своего сообщения с повторным ответом: всё после него удаляется и запрос повторяется. */
+    fun editAndResend(messageId: Long, newText: String) {
+        if (newText.isBlank() || _busy.value) return
+        viewModelScope.launch {
+            val msg = db.chatDao().messageById(messageId) ?: return@launch
+            currentConversationId = msg.conversationId
+            db.chatDao().deleteMessagesFrom(msg.conversationId, msg.createdAt)
+            _history.value = db.chatDao().messages(msg.conversationId)
+            send(newText)
+        }
+    }
+
+    /** Повторная генерация: удаляет последний ответ и спрашивает модель снова. */
+    fun regenerateLast() {
+        if (_busy.value) return
+        val cid = currentConversationId
+        if (cid == 0L) return
+        viewModelScope.launch {
+            val msgs = db.chatDao().messages(cid)
+            val lastUser = msgs.lastOrNull { it.role == "user" } ?: return@launch
+            // Удаляем всё, начиная с последнего ответа ассистента (после последнего user)
+            db.chatDao().deleteMessagesFrom(cid, lastUser.createdAt + 1)
+            _history.value = db.chatDao().messages(cid)
+            send(lastUser.content)
+        }
+    }
+
+    /** Ветка: копирует чат до указанного сообщения включительно в новый диалог. */
+    fun branchFrom(messageId: Long) {
+        viewModelScope.launch {
+            val msg = db.chatDao().messageById(messageId) ?: return@launch
+            val all = db.chatDao().conversations()
+            val conv = all.firstOrNull { it.id == msg.conversationId } ?: return@launch
+            val msgs = db.chatDao().messages(conv.id).filter { it.createdAt <= msg.createdAt }
+            val newId = db.chatDao().insertConversation(
+                ConversationEntity(
+                    title = (conv.title.ifBlank { "Чат" }) + " · ветка",
+                    providerId = conv.providerId,
+                    modelId = conv.modelId,
+                    systemPrompt = conv.systemPrompt,
+                    temperature = conv.temperature,
+                    maxTokens = conv.maxTokens,
+                )
+            )
+            msgs.forEach { m ->
+                db.chatDao().insertMessage(
+                    MessageEntity(
+                        conversationId = newId, role = m.role, content = m.content,
+                        toolCallId = m.toolCallId, toolCallsJson = m.toolCallsJson,
+                        createdAt = m.createdAt,
+                    )
+                )
+            }
+            loadConversations()
+            openConversation(newId)
+        }
+    }
+
+    /** Очищает историю текущего чата, сохраняя сам чат и его настройки. */
+    fun clearCurrentChat() {
+        val cid = currentConversationId
+        if (cid == 0L) return
+        viewModelScope.launch {
+            db.chatDao().clearMessages(cid)
+            agent?.newConversation()
+            _history.value = emptyList()
+            _chatText.value = ""
+            _toolLog.value = emptyList()
+            _error.value = null
+        }
+    }
+
+    /** Закрепляет/открепляет чат (закреплённые сверху списка). */
+    fun togglePinned(cid: Long, pinned: Boolean) {
+        viewModelScope.launch {
+            db.chatDao().setPinned(cid, pinned)
+            loadConversations()
+        }
+    }
+
+    /** Экспорт текущего чата в Markdown. */
+    fun exportCurrentChat(): String {
+        val conv = currentConversation()
+        val sb = StringBuilder()
+        sb.appendLine("# ${conv?.title ?: "Чат"}").appendLine()
+        conv?.let {
+            if (it.modelId.isNotBlank()) sb.appendLine("_Модель: ${it.modelId}_").appendLine()
+            it.systemPrompt?.let { p -> sb.appendLine("_Системный промпт: ${p}_").appendLine() }
+        }
+        _history.value.forEach { m ->
+            val who = if (m.role == "user") "Вы" else "Ассистент"
+            sb.appendLine("## $who").appendLine().appendLine(m.content).appendLine()
+        }
+        return sb.toString()
+    }
+
+    private suspend fun persistMessage(role: String, content: String, images: List<String> = emptyList()): Long {
         if (content.isBlank() || currentConversationId == 0L) return 0
+        val imagesJson = images.takeIf { it.isNotEmpty() }
+            ?.let { runCatching { json.encodeToString(it) }.getOrNull() }
         val id = db.chatDao().insertMessage(
-            MessageEntity(conversationId = currentConversationId, role = role, content = content)
+            MessageEntity(conversationId = currentConversationId, role = role, content = content, imagesJson = imagesJson)
         )
         db.chatDao().touchConversation(currentConversationId, System.currentTimeMillis(), "")
         return id
