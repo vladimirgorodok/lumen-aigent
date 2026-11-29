@@ -43,10 +43,12 @@ import java.util.concurrent.TimeUnit
 class LlmClient(
     private val baseUrl: String,
     private val apiKey: String,
+    /** Таймаут чтения ответа, сек (устанавливается провайдером). */
+    readTimeoutSec: Long = 300,
 ) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(300, TimeUnit.SECONDS)
+        .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
         .build()
 
     private val json = Json {
@@ -84,6 +86,13 @@ class LlmClient(
 
     // ----- Публичный API -----
 
+    /** Параметры генерации; null-поля не отправляются в API. */
+    data class GenParams(
+        val temperature: Double? = null,
+        val maxTokens: Int? = null,
+        val topP: Double? = null,
+    )
+
     /**
      * Отправляет сообщения и возвращает полный ответ (без стриминга).
      */
@@ -93,8 +102,9 @@ class LlmClient(
         tools: List<ToolDefinition> = emptyList(),
         webSearch: Boolean = false,
         maxSearchResults: Int = 5,
+        gen: GenParams? = null,
     ): ChatMessage = withContext(Dispatchers.IO) {
-        val body = buildRequest(model, messages, tools, webSearch, maxSearchResults, stream = false)
+        val body = buildRequest(model, messages, tools, webSearch, maxSearchResults, stream = false, gen = gen)
         val request = Request.Builder()
             .url("$baseUrl/chat/completions")
             .header("Authorization", "Bearer $apiKey")
@@ -117,8 +127,9 @@ class LlmClient(
         tools: List<ToolDefinition> = emptyList(),
         webSearch: Boolean = false,
         maxSearchResults: Int = 5,
+        gen: GenParams? = null,
     ): Flow<StreamEvent> = callbackFlow {
-        val body = buildRequest(model, messages, tools, webSearch, maxSearchResults, stream = true)
+        val body = buildRequest(model, messages, tools, webSearch, maxSearchResults, stream = true, gen = gen)
         val request = Request.Builder()
             .url("$baseUrl/chat/completions")
             .header("Authorization", "Bearer $apiKey")
@@ -228,6 +239,7 @@ class LlmClient(
         webSearch: Boolean,
         maxSearchResults: Int,
         stream: Boolean,
+        gen: GenParams? = null,
     ): okhttp3.RequestBody {
         val wireMessages = messages.map { m ->
             // User с картинками → content как массив частей (OpenAI vision), строится вручную
@@ -267,6 +279,10 @@ class LlmClient(
             put("model", model)
             put("messages", buildJsonArray { wireMessages.forEach { add(it) } })
             if (stream) put("stream", true)
+            // Параметры генерации (null не отправляем — серверный дефолт)
+            gen?.temperature?.let { put("temperature", it) }
+            gen?.maxTokens?.let { if (it > 0) put("max_tokens", it) }
+            gen?.topP?.let { put("top_p", it) }
             wireTools?.let { ts ->
                 put("tools", buildJsonArray {
                     ts.forEach { t ->

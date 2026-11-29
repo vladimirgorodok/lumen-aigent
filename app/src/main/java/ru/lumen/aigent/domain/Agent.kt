@@ -23,6 +23,10 @@ class Agent(
     private val client: LlmClient,
     private val settings: AppSettings,
     private val tools: ToolRegistry?,
+    /** Переопределение модели (для настроек отдельного чата). */
+    private val modelOverride: String? = null,
+    /** Параметры генерации (чат → модель → глобальные, считает вызывающий). */
+    private val gen: LlmClient.GenParams? = null,
 ) {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -68,11 +72,12 @@ class Agent(
 
                 // Один проход LLM (стриминг)
                 client.stream(
-                    model = settings.defaultModelId,
+                    model = modelOverride ?: settings.defaultModelId,
                     messages = withSystem,
                     tools = toolsAvailable(),
                     webSearch = routerAiSearchEnabled(),
                     maxSearchResults = settings.search.maxResults,
+                    gen = gen,
                 ).collect { event ->
                     when (event) {
                         is StreamEvent.Delta -> {
