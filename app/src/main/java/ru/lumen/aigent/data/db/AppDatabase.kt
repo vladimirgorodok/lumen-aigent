@@ -24,6 +24,8 @@ data class ConversationEntity(
     val temperature: Double? = null,
     /** Max tokens этого чата (null = из модели/глобальный). */
     val maxTokens: Int? = null,
+    /** Закреплённый чат отображается сверху списка сессий. */
+    val pinned: Boolean = false,
 )
 
 /** Сообщение в диалоге. */
@@ -35,12 +37,14 @@ data class MessageEntity(
     val content: String,
     val toolCallId: String? = null,
     val toolCallsJson: String? = null,
+    /** Data-URL картинок-вложений (JSON-массив) для отображения в истории. */
+    val imagesJson: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
 )
 
 @Dao
 interface ChatDao {
-    @Query("SELECT * FROM conversations ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM conversations ORDER BY pinned DESC, updatedAt DESC")
     suspend fun conversations(): List<ConversationEntity>
 
     @Query("SELECT * FROM messages WHERE conversationId = :cid ORDER BY createdAt ASC")
@@ -51,6 +55,28 @@ interface ChatDao {
 
     @Insert
     suspend fun insertMessage(m: MessageEntity): Long
+
+    @Query("SELECT * FROM messages WHERE id = :id")
+    suspend fun messageById(id: Long): MessageEntity?
+
+    /** Обновляет текст сообщения (правка своих сообщений). */
+    @Query("UPDATE messages SET content = :content WHERE id = :id")
+    suspend fun updateMessageContent(id: Long, content: String)
+
+    /** Удаляет сообщения диалога после указанной метки времени (для повторной генерации). */
+    @Query("DELETE FROM messages WHERE conversationId = :cid AND createdAt >= :ts")
+    suspend fun deleteMessagesFrom(cid: Long, ts: Long)
+
+    /** Удаляет конкретные сообщения по id (правка + повторный ответ). */
+    @Query("DELETE FROM messages WHERE id IN (:ids)")
+    suspend fun deleteMessagesByIds(ids: List<Long>)
+
+    /** Очищает историю диалога, сохраняя сам чат и его настройки. */
+    @Query("DELETE FROM messages WHERE conversationId = :cid")
+    suspend fun clearMessages(cid: Long)
+
+    @Query("UPDATE conversations SET pinned = :pinned WHERE id = :cid")
+    suspend fun setPinned(cid: Long, pinned: Boolean)
 
     @Query("UPDATE conversations SET updatedAt = :ts, title = COALESCE(NULLIF(title, 'Новый диалог'), :title) WHERE id = :cid")
     suspend fun touchConversation(cid: Long, ts: Long, title: String)
@@ -80,7 +106,7 @@ interface ChatDao {
         LearningEpisodeEntity::class,
         LearningProposalEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

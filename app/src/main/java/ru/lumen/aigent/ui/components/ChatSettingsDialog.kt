@@ -36,6 +36,7 @@ fun ChatSettingsDialog(
     settings: AppSettings,
     onSave: (systemPrompt: String?, temperature: Double?, maxTokens: Int?, providerId: String, modelId: String) -> Unit,
     onReset: () -> Unit,
+    onClear: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var prompt by remember { mutableStateOf(conv.systemPrompt ?: "") }
@@ -139,6 +140,7 @@ fun ChatSettingsDialog(
         },
         dismissButton = {
             Row {
+                TextButton(onClick = onClear) { Text("🧹 Очистить") }
                 TextButton(onClick = onReset) { Text("Сбросить") }
                 TextButton(onClick = onDismiss) { Text("Отмена") }
             }
