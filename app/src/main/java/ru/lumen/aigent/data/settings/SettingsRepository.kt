@@ -29,6 +29,17 @@ data class SearchSettings(
 @Serializable
 enum class ExternalSearchEngine { NONE, SERPAPI, BRAVE, TAVILY }
 
+/**
+ * Параметры генерации по умолчанию (переопределяются моделью ⚙ и настройками чата).
+ * null = параметр не отправляется в API (серверный дефолт).
+ */
+@Serializable
+data class GenerationSettings(
+    val temperature: Double? = 0.7,
+    val maxTokens: Int? = null,
+    val topP: Double? = null,
+)
+
 /** Режим темы оформления. */
 @Serializable
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
@@ -54,6 +65,8 @@ data class AppSettings(
     val enabledSkills: List<String> = emptyList(),
     /** Репозиторий обновлений: owner/repo для проверки GitHub Releases. */
     val updateRepo: String = "vladimirgorodok/lumen-aigent",
+    /** Параметры генерации по умолчанию (temperature/max_tokens/top_p). */
+    val generation: GenerationSettings = GenerationSettings(),
 )
 
 /**

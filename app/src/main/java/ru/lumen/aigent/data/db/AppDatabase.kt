@@ -18,6 +18,12 @@ data class ConversationEntity(
     val modelId: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
+    /** Системный промпт только для этого чата (null = глобальный). */
+    val systemPrompt: String? = null,
+    /** Temperature этого чата (null = из модели/глобальная). */
+    val temperature: Double? = null,
+    /** Max tokens этого чата (null = из модели/глобальный). */
+    val maxTokens: Int? = null,
 )
 
 /** Сообщение в диалоге. */
@@ -49,6 +55,17 @@ interface ChatDao {
     @Query("UPDATE conversations SET updatedAt = :ts, title = COALESCE(NULLIF(title, 'Новый диалог'), :title) WHERE id = :cid")
     suspend fun touchConversation(cid: Long, ts: Long, title: String)
 
+    /** Обновляет настройки отдельного чата. */
+    @Query("UPDATE conversations SET systemPrompt = :systemPrompt, temperature = :temperature, maxTokens = :maxTokens, providerId = :providerId, modelId = :modelId WHERE id = :cid")
+    suspend fun updateChatSettings(
+        cid: Long,
+        systemPrompt: String?,
+        temperature: Double?,
+        maxTokens: Int?,
+        providerId: String,
+        modelId: String,
+    )
+
     @Query("DELETE FROM conversations WHERE id = :cid")
     suspend fun deleteConversation(cid: Long)
 
@@ -63,7 +80,7 @@ interface ChatDao {
         LearningEpisodeEntity::class,
         LearningProposalEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

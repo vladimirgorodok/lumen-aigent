@@ -18,6 +18,9 @@ data class ProviderExport(
     val kind: ProviderKind = ProviderKind.OPENAI_COMPATIBLE,
     val baseUrl: String,
     val apiKey: String = "", // опционально: если пользователь решил экспортировать с ключом
+    val icon: String = "",
+    val order: Int = 0,
+    val timeoutSec: Int = 300,
 )
 
 private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
@@ -25,12 +28,15 @@ private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 object ProviderImportExport {
 
     fun export(providers: List<Provider>, withKeys: Boolean, keyOf: (String) -> String): String {
-        val list = providers.map {
+        val list = providers.sortedBy { it.order }.map {
             ProviderExport(
                 name = it.name,
                 kind = it.kind,
                 baseUrl = it.baseUrl,
                 apiKey = if (withKeys) keyOf(it.id) else "",
+                icon = it.icon,
+                order = it.order,
+                timeoutSec = it.timeoutSec,
             )
         }
         return json.encodeToString(ProviderImport(list))
