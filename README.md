@@ -36,11 +36,21 @@ keytool -genkeypair -v -keystore lumen-release.keystore -alias lumen \
 ```
 
 ## CI / автовыпуск
-- `.github/workflows/ci.yml` — сборка debug APK на каждый push/PR.
-- `.github/workflows/release.yml` — при публикации релиза собирает **подписанный** APK и прикрепляет к релизу.
+Готовые workflow-файлы лежат в `ci/github-workflows/`:
+- `ci.yml` — сборка debug APK на каждый push/PR.
+- `release.yml` — при публикации релиза собирает **подписанный** APK и прикрепляет к релизу.
+
+Чтобы включить CI, скопируйте их в `.github/workflows/` в репозитории на GitHub
+(веб-интерфейс GitHub: **Add file → Create new file**, путь `.github/workflows/release.yml`).
+Через API это не проходит — у токена нет scope `workflow`, поэтому файлы хранятся отдельно.
 
 Для подписи в CI добавьте secrets: `KEYSTORE_BASE64` (base64 от keystore),
 `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+
+Получить base64 от keystore:
+```bash
+base64 -w0 lumen-release.keystore
+```
 
 ## Установка на устройство
 ```bash
