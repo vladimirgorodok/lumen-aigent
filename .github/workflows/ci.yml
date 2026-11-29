@@ -8,6 +8,9 @@ on:
 jobs:
   assemble-debug:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
 
@@ -16,9 +19,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
 
       - name: Gradle cache
         uses: actions/cache@v4
@@ -31,6 +31,12 @@ jobs:
 
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)
+          if [ -n "$SDKM" ]; then yes | "$SDKM" --licenses > /dev/null 2>&1 || true; fi
+          echo "sdkmanager: ${SDKM:-не найден (лицензии уже приняты на раннере)}"
 
       - name: Assemble debug
         run: ./gradlew assembleDebug --no-daemon

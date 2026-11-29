@@ -1,7 +1,7 @@
 name: Release APK
 
-# Собираем и прикрепляем APK, когда релиз опубликован,
-# плюс даёт возможность запустить сборку вручную.
+# Собираем подписанный APK, когда релиз опубликован,
+# плюс возможность запустить сборку вручную.
 on:
   release:
     types: [published]
@@ -17,6 +17,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,9 +29,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
 
       - name: Gradle cache
         uses: actions/cache@v4
@@ -40,11 +40,24 @@ jobs:
           restore-keys: gradle-
 
       - name: Decode keystore
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
-        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > lumen-release.keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > lumen-release.keystore
+            echo "keystore decoded"
+          else
+            echo "KEYSTORE_BASE64 not set — release will be debug-signed"
+          fi
 
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)
+          if [ -n "$SDKM" ]; then yes | "$SDKM" --licenses > /dev/null 2>&1 || true; fi
+          echo "sdkmanager: ${SDKM:-не найден (лицензии уже приняты на раннере)}"
 
       - name: Build release APK
         env:
@@ -57,7 +70,8 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk "out/lumen-aigent-${{ github.event.release.tag_name || github.event.inputs.tag || 'dev' }}.apk"
+          TAG="${{ github.event.release.tag_name || github.event.inputs.tag || 'dev' }}"
+          cp app/build/outputs/apk/release/app-release.apk "out/lumen-aigent-${TAG}.apk"
 
       - name: Upload to release
         if: ${{ github.event_name == 'release' }}
