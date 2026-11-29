@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -100,7 +102,8 @@ fun ModelPickerDialog(
 }
 
 /**
- * Диалог настройки модели: пиктограмма, цена, «бесплатная», категория.
+ * Диалог настройки модели: пиктограмма, цена, «бесплатная», категория,
+ * переопределения параметров генерации.
  */
 @Composable
 fun ModelEditDialog(
@@ -112,12 +115,19 @@ fun ModelEditDialog(
     var price by remember { mutableStateOf(model.pricePerMillion?.toString() ?: "") }
     var free by remember { mutableStateOf(model.isFree) }
     var category by remember { mutableStateOf(model.category) }
+    var temperature by remember { mutableStateOf(model.temperature?.toString() ?: "") }
+    var maxTokens by remember { mutableStateOf(model.maxTokens?.toString() ?: "") }
+    var topP by remember { mutableStateOf(model.topP?.toString() ?: "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(model.displayName, maxLines = 2) },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(max = 480.dp)
+            ) {
                 OutlinedTextField(
                     value = badge,
                     onValueChange = { badge = it },
@@ -145,6 +155,29 @@ fun ModelEditDialog(
                         )
                     }
                 }
+                Text(
+                    "Параметры генерации (пусто = глобальные)",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                OutlinedTextField(
+                    value = temperature,
+                    onValueChange = { temperature = it },
+                    label = { Text("Temperature") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = maxTokens,
+                    onValueChange = { maxTokens = it },
+                    label = { Text("Max tokens") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = topP,
+                    onValueChange = { topP = it },
+                    label = { Text("Top-p") },
+                    singleLine = true,
+                )
             }
         },
         confirmButton = {
@@ -155,6 +188,9 @@ fun ModelEditDialog(
                         pricePerMillion = price.toDoubleOrNull(),
                         isFree = free,
                         category = category,
+                        temperature = temperature.toDoubleOrNull(),
+                        maxTokens = maxTokens.toIntOrNull()?.takeIf { it > 0 },
+                        topP = topP.toDoubleOrNull(),
                     )
                 )
             }) { Text("Сохранить") }

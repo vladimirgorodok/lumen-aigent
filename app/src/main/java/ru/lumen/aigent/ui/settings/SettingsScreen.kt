@@ -166,6 +166,48 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit = {}) {
         )
         TextButton(onClick = { vm.setSystemPrompt(systemPrompt) }) { Text("Сохранить промпт") }
 
+        // --- Параметры генерации (глобальные значения по умолчанию) ---
+        Text("⚙️ Параметры генерации", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+        Text(
+            "Значения по умолчанию. Переопределяются: ⚙ у модели → настройки чата (🎛 в верхнем баре чата).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val gen = settings.generation
+        var tempText by remember(gen.temperature) { mutableStateOf(gen.temperature?.toString() ?: "") }
+        var maxTokText by remember(gen.maxTokens) { mutableStateOf(gen.maxTokens?.toString() ?: "") }
+        var topPText by remember(gen.topP) { mutableStateOf(gen.topP?.toString() ?: "") }
+        OutlinedTextField(
+            value = tempText,
+            onValueChange = { tempText = it },
+            label = { Text("Temperature (0.0–2.0, пусто = сервер)") },
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = maxTokText,
+            onValueChange = { maxTokText = it },
+            label = { Text("Max tokens (пусто = без лимита)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = topPText,
+            onValueChange = { topPText = it },
+            label = { Text("Top-p (пусто = сервер)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        TextButton(onClick = {
+            vm.setGeneration(
+                ru.lumen.aigent.data.settings.GenerationSettings(
+                    temperature = tempText.toDoubleOrNull(),
+                    maxTokens = maxTokText.toIntOrNull()?.takeIf { it > 0 },
+                    topP = topPText.toDoubleOrNull(),
+                )
+            )
+        }) { Text("Сохранить параметры") }
+
         // --- Навыки ---
         Text("Навыки (skills)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
         val skills = vm.listSkills()

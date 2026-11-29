@@ -14,6 +14,12 @@ data class Provider(
     /**Id ключа в защищённом хранилище (сам ключ не хранится здесь). */
     val apiKeyRef: String,
     val enabled: Boolean = true,
+    /** Иконка (emoji) для списка провайдеров. */
+    val icon: String = "",
+    /** Порядок в списке = приоритет (меньше — выше). */
+    val order: Int = 0,
+    /** Таймаут чтения ответа, сек. */
+    val timeoutSec: Int = 300,
 )
 
 @Serializable
@@ -72,6 +78,12 @@ data class ModelInfo(
     val badge: String = "",
     /** Бесплатная модель — показывает значок «FREE». */
     val isFree: Boolean = false,
+    /** Переопределение temperature для модели (null = глобальная). */
+    val temperature: Double? = null,
+    /** Переопределение max_tokens для модели (null = глобальный). */
+    val maxTokens: Int? = null,
+    /** Переопределение top_p для модели (null = глобальный). */
+    val topP: Double? = null,
 )
 
 /** Роль сообщения в чате. */

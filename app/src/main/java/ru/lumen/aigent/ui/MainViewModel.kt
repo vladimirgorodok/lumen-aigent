@@ -151,7 +151,7 @@ class MainViewModel(
             _error.value = "Провайдер не найден"; return
         }
         val apiKey = settingsRepo.getApiKey(provider.id)
-        val client = LlmClient(provider.baseUrl, apiKey)
+        val client = LlmClient(provider.baseUrl, apiKey, provider.timeoutSec.toLong())
 
         val images = pendingImages
         pendingImages = emptyList()
@@ -162,15 +162,35 @@ class MainViewModel(
 
         val registry = ToolRegistry(appContext, externalSearch)
 
+        // Настройки текущего чата (если уже сохранён) имеют приоритет
+        val conv = conversations.value.firstOrNull { it.id == currentConversationId }
+        val chatPrompt = conv?.systemPrompt
+        val chatModel = conv?.modelId?.takeIf { it.isNotBlank() }
+
+        // Эффективный системный промпт: чат → глобальный (+ навыки)
+        val basePrompt = chatPrompt ?: s.systemPrompt
         val skillInstructions = s.enabledSkills.mapNotNull { id ->
             skillsRepo.list().firstOrNull { it.id == id }?.instruction?.takeIf { it.isNotBlank() }
         }
-        val effective = if (skillInstructions.isNotEmpty()) {
-            s.copy(systemPrompt = (listOf(s.systemPrompt) + skillInstructions).joinToString("\n\n"))
-        } else s
+        val effectivePrompt = if (skillInstructions.isNotEmpty()) {
+            (listOf(basePrompt) + skillInstructions).joinToString("\n\n")
+        } else basePrompt
+        val effective = s.copy(systemPrompt = effectivePrompt)
+
+        // Эффективные параметры генерации: чат → модель → глобальные
+        val modelInfo = s.models.firstOrNull { it.id == (chatModel ?: s.defaultModelId) }
+        val gen = LlmClient.GenParams(
+            temperature = conv?.temperature
+                ?: modelInfo?.temperature
+                ?: s.generation.temperature,
+            maxTokens = conv?.maxTokens
+                ?: modelInfo?.maxTokens
+                ?: s.generation.maxTokens,
+            topP = modelInfo?.topP ?: s.generation.topP,
+        )
 
         // Новая модель/настройки — пересоздаём агента (он фиксирует systemPrompt при создании)
-        agent = Agent(client, effective, registry)
+        agent = Agent(client, effective, registry, modelOverride = chatModel, gen = gen)
         val ag = agent!!
 
         _busy.value = true
@@ -283,6 +303,35 @@ class MainViewModel(
             loadConversations()
         }
     }
+
+    /** Сохраняет настройки отдельного чата (промпт, temperature, max_tokens, модель). */
+    fun saveChatSettings(
+        systemPrompt: String?,
+        temperature: Double?,
+        maxTokens: Int?,
+        providerId: String?,
+        modelId: String?,
+    ) {
+        val cid = currentConversationId
+        if (cid == 0L) {
+            _error.value = "Сначала отправьте сообщение — чат будет создан"
+            return
+        }
+        viewModelScope.launch {
+            db.chatDao().updateChatSettings(
+                cid, systemPrompt?.takeIf { it.isNotBlank() },
+                temperature, maxTokens,
+                providerId ?: settings.value.defaultProviderId,
+                modelId ?: settings.value.defaultModelId,
+            )
+            _history.value = db.chatDao().messages(cid)
+            _conversations.value = db.chatDao().conversations()
+        }
+    }
+
+    /** Сущность текущего чата (для диалога настроек). */
+    fun currentConversation(): ConversationEntity? =
+        conversations.value.firstOrNull { it.id == currentConversationId }
 
     private suspend fun persistMessage(role: String, content: String): Long {
         if (content.isBlank() || currentConversationId == 0L) return 0
@@ -452,6 +501,21 @@ class MainViewModel(
 
     fun removeProvider(id: String) = settingsRepo.removeProvider(id)
 
+    /** Обновляет провайдера (название, иконка, URL, таймаут…). */
+    fun updateProvider(p: ru.lumen.aigent.domain.model.Provider) =
+        settingsRepo.update { s -> s.copy(providers = s.providers.map { if (it.id == p.id) p else it }) }
+
+    /** Меняет позицию провайдера в списке (= приоритет). */
+    fun moveProvider(id: String, up: Boolean) = settingsRepo.update { s ->
+        val list = s.providers.sortedBy { it.order }.toMutableList()
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx == -1) return@update s
+        val target = if (up) idx - 1 else idx + 1
+        if (target !in list.indices) return@update s
+        val tmp = list[idx]; list[idx] = list[target]; list[target] = tmp
+        s.copy(providers = list.mapIndexed { i, p -> p.copy(order = i) })
+    }
+
     /** Ключ API провайдера из защищённого хранилища (для проверки соединения в UI). */
     fun getApiKey(providerId: String): String = settingsRepo.getApiKey(providerId)
 
@@ -460,6 +524,10 @@ class MainViewModel(
 
     fun setDefaultMediaModel(modelId: String) =
         settingsRepo.update { it.copy(defaultMediaModelId = modelId) }
+
+    // ---- Параметры генерации ----
+    fun setGeneration(gen: ru.lumen.aigent.data.settings.GenerationSettings) =
+        settingsRepo.update { it.copy(generation = gen) }
 
     /** Сохраняет модели провайдера (полный список после загрузки с сервера). */
     fun saveModels(models: List<ru.lumen.aigent.domain.model.ModelInfo>) {
@@ -475,6 +543,9 @@ class MainViewModel(
                     badge = old.badge,
                     pricePerMillion = old.pricePerMillion,
                     isFree = old.isFree,
+                    temperature = old.temperature,    // переопределения генерации тоже сохраняются
+                    maxTokens = old.maxTokens,
+                    topP = old.topP,
                 ) else m
             }
             s.copy(models = s.models.filterNot { it.providerId == pid } + merged)
@@ -494,6 +565,12 @@ class MainViewModel(
         if (list.isEmpty()) return 0
         list.forEach { exp ->
             val p = settingsRepo.addProvider(exp.name, exp.kind, exp.baseUrl, exp.apiKey)
+            // Переносим новые поля (иконка, порядок, таймаут)
+            settingsRepo.update { s ->
+                s.copy(providers = s.providers.map {
+                    if (it.id == p.id) it.copy(icon = exp.icon, order = exp.order, timeoutSec = exp.timeoutSec) else it
+                })
+            }
             if (exp.apiKey.isNotBlank() && settings.value.defaultProviderId.isBlank()) {
                 settingsRepo.update { it.copy(defaultProviderId = p.id) }
             }
