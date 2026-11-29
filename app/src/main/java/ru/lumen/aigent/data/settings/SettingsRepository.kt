@@ -67,6 +67,8 @@ data class AppSettings(
     val updateRepo: String = "vladimirgorodok/lumen-aigent",
     /** Параметры генерации по умолчанию (temperature/max_tokens/top_p). */
     val generation: GenerationSettings = GenerationSettings(),
+    /** Сборка APK агентом: Termux (локально) или GitHub Actions (облако). */
+    val build: ru.lumen.aigent.data.build.BuildSettings = ru.lumen.aigent.data.build.BuildSettings(),
 )
 
 /**

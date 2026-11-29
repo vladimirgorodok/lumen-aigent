@@ -15,6 +15,8 @@
 - **Стоимость**: токены (↑ in / ↓ out) и ≈ ₽ под каждым ответом — по ценам модели.
 - **Дневник обучения**: 👍/👎/✏️ и рефлексия LLM, предлагающая правки промпта и навыков.
 - **Обновления**: проверка GitHub Releases и установка APK прямо из приложения.
+- **Сборка APK агентом** 🔨: инструмент `build_android_apk` — генерирует Android-проект и собирает APK
+  **локально в Termux** (SDK тянется с `dl.google.com`) или **в облаке GitHub Actions** (авто-выбор; облако — если Termux нет).
 - **Ключи API** — в EncryptedSharedPreferences (AES256-GCM).
 
 ## Сборка
@@ -52,6 +54,25 @@ base64 -w0 lumen-release.keystore
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
+## Сборка APK агентом (🔨 в настройках)
+
+Агент умеет создавать Android-приложения и собирать APK — просто попросите «создай APK».
+Работает двумя путями, авто-выбор:
+
+1. **Локально через Termux** (если Termux установлен). Lumen кладёт ZIP проекта и bootstrap-скрипт в
+   `Download/LumenBuilds`, отправляет команду в Termux (`com.termux.RUN_COMMAND`). Скрипт сам скачивает
+   `commandlinetools-linux` с `dl.google.com`, ставит `platform-tools`, `build-tools`, `platforms;android-34`,
+   Gradle 8.7 и собирает APK. Готовый файл: `Download/LumenBuilds/<проект>-debug.apk`.
+   > **Почему через Termux:** Android 10+ (наш targetSdk 34) запрещает запуск исполняемых файлов из
+   > каталога данных приложения. Termux — легальная среда, где aapt2/d8/java могут исполняться.
+   > Нужно разрешить внешние команды: в Termux `~/.termux/termux.properties` → `allow-external-apps=true`
+   > и перезапустить Termux.
+2. **Облако GitHub Actions** (если Termux нет или выбран режим «Облако»). Lumen коммитит сгенерированный
+   проект в репозиторий через GitHub API и запускает workflow — раннер сам тянет Android SDK и собирает APK.
+
+Настройки: **Настройки → 🔨 Сборка APK агентом** — режим (Авто/Termux/Облако), терминальный пакет,
+GitHub-репозиторий и токен (`repo`+`workflow`), авто-установка.
+
 ## Структура
 ```
 app/src/main/java/ru/lumen/aigent/
@@ -60,6 +81,7 @@ app/src/main/java/ru/lumen/aigent/
 │   ├── settings/SettingsRepository.kt
 │   ├── skills/SkillRepository.kt
 │   ├── update/                    # проверка и установка обновлений
+│   ├── build/                     # сборка APK: ProjectGenerator, TermuxRunner, CloudBuilder
 │   ├── media/MediaClient.kt       # image/video/speech
 │   └── tools/WebSearchTool.kt     # SerpApi / Brave / Tavily
 ├── domain/

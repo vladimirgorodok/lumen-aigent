@@ -35,6 +35,7 @@ import ru.lumen.aigent.ui.MainViewModel
 fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit = {}) {
     val settings by vm.settings.collectAsState()
     val updateInfo by vm.updateInfo.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
     var systemPrompt by remember(settings.systemPrompt) { mutableStateOf(settings.systemPrompt) }
     var searchKey by remember { mutableStateOf("") }
     var importText by remember { mutableStateOf("") }
@@ -228,6 +229,82 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit = {}) {
                     checked = skill.id in settings.enabledSkills,
                     onCheckedChange = { vm.toggleSkill(skill.id, it) },
                 )
+            }
+        }
+
+        // --- Сборка APK агентом ---
+        Text("🔨 Сборка APK агентом", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+        Text(
+            "Когда вы просите агента «создай APK», он генерирует проект и собирает его: " +
+                "локально в Termux (если он установлен) или в облаке GitHub Actions. " +
+                "Пакеты Android SDK (cmdline-tools, build-tools, platforms) тянутся автоматически.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val termuxOk = remember(settings.build.termuxPackage) { vm.termuxAvailable() }
+        Row(Modifier.padding(vertical = 6.dp)) {
+            ru.lumen.aigent.data.build.BuildMode.values().forEach { mode ->
+                val label = when (mode) {
+                    ru.lumen.aigent.data.build.BuildMode.AUTO -> "Авто"
+                    ru.lumen.aigent.data.build.BuildMode.TERMUX -> "Termux"
+                    ru.lumen.aigent.data.build.BuildMode.CLOUD -> "Облако"
+                }
+                FilterChip(
+                    selected = settings.build.mode == mode,
+                    onClick = { vm.setBuildMode(mode) },
+                    label = { Text(label) },
+                    modifier = Modifier.padding(end = 6.dp),
+                )
+            }
+        }
+        Text(
+            if (termuxOk) "✅ Termux найден — локальная сборка доступна."
+            else "ℹ️ Termux не найден — авто-режим соберёт в облаке.",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (termuxOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        var ghRepo by remember(settings.build.githubRepo) { mutableStateOf(settings.build.githubRepo) }
+        OutlinedTextField(
+            value = ghRepo,
+            onValueChange = { ghRepo = it },
+            label = { Text("GitHub-репозиторий для сборки (owner/repo)") },
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            singleLine = true,
+        )
+        var ghToken by remember { mutableStateOf("") }
+        OutlinedTextField(
+            value = ghToken,
+            onValueChange = { ghToken = it },
+            label = { Text("GitHub-токен (для облачной сборки, scope repo+workflow)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Устанавливать APK автоматически", modifier = Modifier.weight(1f))
+            Switch(checked = settings.build.autoInstall, onCheckedChange = { vm.setBuildAutoInstall(it) })
+        }
+        TextButton(onClick = {
+            vm.setBuildGithubRepo(ghRepo)
+            if (ghToken.isNotBlank()) { vm.setGithubToken(ghToken); ghToken = "" }
+        }) { Text("Сохранить настройки сборки") }
+
+        val lastBuild by vm.lastBuild.collectAsState()
+        lastBuild?.let { b ->
+            Card(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Column(Modifier.padding(10.dp)) {
+                    Text("Последняя сборка: ${b.engine} — ${if (b.ok) "✅ запущена" else "⚠️ ошибка"}",
+                        style = MaterialTheme.typography.titleSmall)
+                    Text(b.message, style = MaterialTheme.typography.bodySmall, maxLines = 6)
+                    if (b.projectFiles.isNotEmpty()) {
+                        TextButton(onClick = {
+                            runCatching {
+                                ru.lumen.aigent.data.build.TermuxRunner.exportZipToDownloads(
+                                    context, b.projectName, b.projectFiles,
+                                )
+                            }
+                        }) { Text("📦 Сохранить проект в Downloads") }
+                    }
+                }
             }
         }
 

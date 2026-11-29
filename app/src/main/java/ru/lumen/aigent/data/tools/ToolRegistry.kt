@@ -34,12 +34,16 @@ class ToolRegistry(
 
     private val filesDir = File(context.filesDir, "agent_files").apply { mkdirs() }
 
+    /** Сборка APK (Termux/облако). Включается, если задан сервис. */
+    var buildCallback: (suspend (String, String, String, Boolean) -> String)? = null
+
     fun definitions(): List<ToolDefinition> = buildList {
         searchTool?.let { add(it.definition) }
         add(httpToolDef)
         add(readFileDef)
         add(writeFileDef)
         add(calcDef)
+        if (buildCallback != null) add(buildApkDef)
     }
 
     /** Выполняет вызов инструмента, возвращает строку-результат для модели. */
@@ -57,6 +61,15 @@ class ToolRegistry(
                 "read_file" -> readFile(args.str("path"))
                 "write_file" -> writeFile(args.str("path"), args.str("content"))
                 "calculator" -> calculator(args.str("expression"))
+                "build_android_apk" -> {
+                    val cb = buildCallback ?: return@runCatching "Сборка APK недоступна"
+                    cb(
+                        args.str("app_name"),
+                        args.str("package_name"),
+                        args.str("description"),
+                        args.str("counter").toBoolean(),
+                    )
+                }
                 else -> "Неизвестный инструмент: $name"
             }
         }.getOrElse { "Ошибка инструмента $name: ${it.message}" }
@@ -140,6 +153,23 @@ class ToolRegistry(
         } catch (e: Exception) {
             "Ошибка выражения: ${e.message}"
         }
+
+    // ----- Сборка APK -----
+
+    private val buildApkDef = ToolDefinition(
+        name = "build_android_apk",
+        description = "Создаёт Android-приложение и собирает APK. Генерирует готовый Gradle-проект " +
+            "и запускает сборку: локально в Termux (если установлен) или в облаке GitHub Actions. " +
+            "Используй, когда просят «создай/собери APK», «сделай приложение».",
+        parametersSchemaJson = """
+            {"type":"object","properties":{
+              "app_name":{"type":"string","description":"Название приложения, напр. 'Калькулятор'"},
+              "package_name":{"type":"string","description":"Пакет, напр. com.example.calc (необязательно)"},
+              "description":{"type":"string","description":"Что делает приложение, подзаголовок на экране"},
+              "counter":{"type":"boolean","description":"true — сделать экран-счётчик с кнопкой"}
+            },"required":["app_name"]}
+        """.trimIndent(),
+    )
 
     private fun JsonObject.str(name: String): String =
         this[name]?.let { runCatching { it.jsonPrimitive.content }.getOrDefault(it.toString()) } ?: ""

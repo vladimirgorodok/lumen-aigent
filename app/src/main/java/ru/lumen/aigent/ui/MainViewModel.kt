@@ -13,6 +13,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import ru.lumen.aigent.BuildConfig
+import ru.lumen.aigent.data.build.BuildResult
+import ru.lumen.aigent.data.build.BuildService
+import ru.lumen.aigent.data.build.ProjectGenerator
 import ru.lumen.aigent.data.db.AppDatabase
 import ru.lumen.aigent.data.db.ConversationEntity
 import ru.lumen.aigent.data.db.LearningEpisodeEntity
@@ -46,6 +49,13 @@ class MainViewModel(
 
     val settings: StateFlow<AppSettings> = settingsRepo.settings
     private val json = Json { ignoreUnknownKeys = true }
+
+    /** Сервис сборки APK (Termux/облако). */
+    private val buildService = BuildService(appContext, settingsRepo)
+
+    // ---- Сборка APK ----
+    private val _lastBuild = MutableStateFlow<BuildResult?>(null)
+    val lastBuild: StateFlow<BuildResult?> = _lastBuild
 
     // ---- Чат ----
     private val _chatText = MutableStateFlow("")
@@ -186,6 +196,29 @@ class MainViewModel(
 
         val registry = ToolRegistry(appContext, externalSearch, provider.timeoutSec.toLong())
 
+        // Инструмент сборки APK: агент генерирует проект и запускает сборку
+        registry.buildCallback = { appName, packageName, description, counter ->
+            val bs = settings.value.build
+            val spec = ProjectGenerator.Spec(
+                appName = appName.ifBlank { "MyApp" },
+                packageName = packageName,
+                title = appName.ifBlank { "MyApp" },
+                subtitle = description,
+                counter = counter,
+                compileSdk = bs.compileSdk,
+                targetSdk = bs.compileSdk,
+            )
+            val result = buildService.build(spec)
+            // Сохраняем проект локально, чтобы его можно было посмотреть/собрать вручную
+            runCatching { buildService.saveProjectLocally(result.projectName, result.projectFiles) }
+            _lastBuild.value = result
+            if (result.ok) {
+                "Сборка запущена (${result.engine}).\n${result.message}\nИсходники проекта сохранены на устройстве."
+            } else {
+                "Не удалось запустить сборку (${result.engine}): ${result.message}"
+            }
+        }
+
         // Настройки текущего чата (если уже сохранён) имеют приоритет
         val conv = conversations.value.firstOrNull { it.id == currentConversationId }
         val chatPrompt = conv?.systemPrompt
@@ -199,7 +232,17 @@ class MainViewModel(
         val effectivePrompt = if (skillInstructions.isNotEmpty()) {
             (listOf(basePrompt) + skillInstructions).joinToString("\n\n")
         } else basePrompt
-        val effective = s.copy(systemPrompt = effectivePrompt)
+
+        // Возможности сборки: объясняем агенту, что у него есть инструмент build_android_apk
+        val buildPrompt = """
+            У тебя есть инструмент build_android_apk: он создаёт Android-проект и собирает APK.
+            Когда просят «создай приложение», «сделай APK», «собери APK» — ВЫЗЫВАЙ этот инструмент,
+            а не отвечай, что не можешь. Сборка идёт либо локально в Termux, либо в облаке GitHub Actions —
+            Android SDK (cmdline-tools с dl.google.com, build-tools, platforms) скачивается автоматически.
+            Не пиши «нет Android SDK/Gradle» — среда сборки настраивается инструментом.
+        """.trimIndent()
+
+        val effective = s.copy(systemPrompt = (effectivePrompt + "\n\n" + buildPrompt))
 
         // Эффективные параметры генерации: чат → модель → глобальные
         val modelInfo = s.models.firstOrNull { it.id == (chatModel ?: s.defaultModelId) }
@@ -779,6 +822,26 @@ class MainViewModel(
         settingsRepo.saveApiKey("external_search", apiKey)
         settingsRepo.update { it.copy(search = it.search.copy(externalEngine = engine)) }
     }
+
+    // ---- Сборка APK ----
+    fun setBuildMode(mode: ru.lumen.aigent.data.build.BuildMode) =
+        settingsRepo.update { it.copy(build = it.build.copy(mode = mode)) }
+
+    fun setBuildGithubRepo(repo: String) =
+        settingsRepo.update { it.copy(build = it.build.copy(githubRepo = repo.trim())) }
+
+    fun setGithubToken(token: String) = settingsRepo.saveApiKey("github", token.trim())
+
+    fun githubToken(): String = settingsRepo.getApiKey("github")
+
+    fun setBuildTermuxPackage(pkg: String) =
+        settingsRepo.update { it.copy(build = it.build.copy(termuxPackage = pkg.trim().ifBlank { "com.termux" })) }
+
+    fun setBuildAutoInstall(enabled: Boolean) =
+        settingsRepo.update { it.copy(build = it.build.copy(autoInstall = enabled)) }
+
+    /** Доступен ли Termux для локальной сборки. */
+    fun termuxAvailable(): Boolean = buildService.termuxAvailable(settings.value.build.termuxPackage)
 
     // ---- Обновления ----
     private val _updateInfo = MutableStateFlow<ru.lumen.aigent.data.update.UpdateInfo?>(null)
