@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +67,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit = {}) {
 
         // --- Обновления ---
         Text("Обновления", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+        val updateStatus by vm.updateStatus.collectAsState()
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { vm.checkUpdates() }) { Text("Проверить обновления") }
             updateInfo?.let { u ->
@@ -76,11 +78,13 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit = {}) {
             if (u.releaseNotes.isNotBlank()) {
                 Text(u.releaseNotes.take(300), style = MaterialTheme.typography.bodySmall)
             }
-            Text(
-                "APK: ${u.apkUrl.take(60)}…",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Button(
+                onClick = { vm.downloadAndInstallUpdate() },
+                modifier = Modifier.padding(top = 4.dp),
+                enabled = updateStatus == null,
+            ) {
+                Text(if (updateStatus != null) updateStatus!! else "⬇️ Скачать и установить v${u.version}")
+            }
         }
 
         // --- Конфигуратор моделей ---

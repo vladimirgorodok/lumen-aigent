@@ -153,6 +153,12 @@ class LlmClient(
                     }
                     runCatching {
                         val chunk = json.parseToJsonElement(data).jsonObject
+                        // Токены (usage) — в финальном чанке, когда stream_options.include_usage
+                        chunk["usage"]?.jsonObject?.let { u ->
+                            val pt = u["prompt_tokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                            val ct = u["completion_tokens"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                            if (pt > 0 || ct > 0) trySend(StreamEvent.Usage(pt, ct))
+                        }
                         val delta = chunk["choices"]?.jsonArray?.firstOrNull()
                             ?.jsonObject?.get("delta")?.jsonObject ?: return
                         delta["content"]?.jsonPrimitive?.content?.let { piece ->
@@ -278,7 +284,11 @@ class LlmClient(
         val bodyJson = buildJsonObject {
             put("model", model)
             put("messages", buildJsonArray { wireMessages.forEach { add(it) } })
-            if (stream) put("stream", true)
+            if (stream) {
+                put("stream", true)
+                // Просим сервер прислать usage в конце стрима
+                putJsonObject("stream_options") { put("include_usage", true) }
+            }
             // Параметры генерации (null не отправляем — серверный дефолт)
             gen?.temperature?.let { put("temperature", it) }
             gen?.maxTokens?.let { if (it > 0) put("max_tokens", it) }
@@ -397,5 +407,7 @@ sealed class StreamEvent {
     data class Delta(val text: String) : StreamEvent()
     data class ToolCalls(val calls: List<ToolCall>) : StreamEvent()
     data class Error(val throwable: Throwable) : StreamEvent()
+    /** Токены за запрос (если сервер вернул usage). */
+    data class Usage(val promptTokens: Int, val completionTokens: Int) : StreamEvent()
     object Done : StreamEvent()
 }

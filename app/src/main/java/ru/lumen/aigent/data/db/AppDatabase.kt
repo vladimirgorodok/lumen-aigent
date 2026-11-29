@@ -39,6 +39,11 @@ data class MessageEntity(
     val toolCallsJson: String? = null,
     /** Data-URL картинок-вложений (JSON-массив) для отображения в истории. */
     val imagesJson: String? = null,
+    /** Токены запроса/ответа (если сервер вернул usage). */
+    val tokensIn: Int = 0,
+    val tokensOut: Int = 0,
+    /** Стоимость сообщения в ₽ (по ценам модели). */
+    val costRub: Double = 0.0,
     val createdAt: Long = System.currentTimeMillis(),
 )
 
@@ -106,7 +111,7 @@ interface ChatDao {
         LearningEpisodeEntity::class,
         LearningProposalEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

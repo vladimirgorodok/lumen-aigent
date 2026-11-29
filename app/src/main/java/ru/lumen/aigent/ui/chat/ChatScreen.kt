@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -276,6 +277,9 @@ fun ChatScreen(vm: MainViewModel, onOpenProviders: () -> Unit = {}) {
                 if (msg.role == "assistant") {
                     AssistantMessage(
                         content = msg.content,
+                        tokensIn = msg.tokensIn,
+                        tokensOut = msg.tokensOut,
+                        costRub = msg.costRub,
                         onRate = { vm.rateMessage(msg.id, it) },
                         onCorrect = { correctingId = msg.id },
                         onBranch = { vm.branchFrom(msg.id) },
@@ -343,17 +347,21 @@ fun ChatScreen(vm: MainViewModel, onOpenProviders: () -> Unit = {}) {
                 maxLines = 4,
             )
             IconButton(onClick = {
-                val text = buildString {
-                    append(input)
-                    attachedFileText?.let { f -> append("\n\n[Файл: ").append(attachedFileName).append("]\n").append(f) }
+                if (busy) {
+                    vm.stopGeneration()
+                } else {
+                    val text = buildString {
+                        append(input)
+                        attachedFileText?.let { f -> append("\n\n[Файл: ").append(attachedFileName).append("]\n").append(f) }
+                    }
+                    vm.sendWithAttachments(text, attachedImages)
+                    input = ""
+                    attachedImages = emptyList()
+                    attachedFileText = null
+                    attachedFileName = null
                 }
-                vm.sendWithAttachments(text, attachedImages)
-                input = ""
-                attachedImages = emptyList()
-                attachedFileText = null
-                attachedFileName = null
-            }, enabled = !busy) {
-                if (busy) CircularProgressIndicator(Modifier.padding(4.dp))
+            }) {
+                if (busy) Icon(Icons.Default.Stop, contentDescription = "Остановить генерацию")
                 else Icon(Icons.Default.Send, contentDescription = "Отправить")
             }
         }
@@ -487,6 +495,9 @@ private fun UserMessage(content: String, images: List<String>, onEdit: () -> Uni
 @Composable
 private fun AssistantMessage(
     content: String,
+    tokensIn: Int = 0,
+    tokensOut: Int = 0,
+    costRub: Double = 0.0,
     onRate: (Int) -> Unit,
     onCorrect: () -> Unit,
     onBranch: () -> Unit,
@@ -510,6 +521,17 @@ private fun AssistantMessage(
             TextButton(onClick = { onRate(-1) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("👎") }
             TextButton(onClick = onCorrect, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("✏️") }
             TextButton(onClick = onBranch, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("🌿 ветка") }
+        }
+        if (tokensIn > 0 || tokensOut > 0) {
+            Text(
+                text = buildString {
+                    append("↑").append(tokensIn).append(" ↓").append(tokensOut).append(" токенов")
+                    if (costRub > 0.0) append(" · ≈ ₽").append(String.format("%.4f", costRub))
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+            )
         }
     }
 }

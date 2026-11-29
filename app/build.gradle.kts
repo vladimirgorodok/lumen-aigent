@@ -1,8 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
+}
+
+// Ключи подписи release-сборки (keystore.properties не в git или из переменных окружения)
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
 }
 
 android {
@@ -13,17 +21,42 @@ android {
         applicationId = "ru.lumen.aigent"
         minSdk = 31
         targetSdk = 34
-        versionCode = 8
-        versionName = "0.6.0"
+        versionCode = 9
+        versionName = "0.7.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            val storePath = System.getenv("LUMEN_STORE_FILE")
+                ?: keystoreProps.getProperty("storeFile")
+            val storePass = System.getenv("LUMEN_STORE_PASSWORD")
+                ?: keystoreProps.getProperty("storePassword")
+            val alias = System.getenv("LUMEN_KEY_ALIAS")
+                ?: keystoreProps.getProperty("keyAlias")
+            val keyPass = System.getenv("LUMEN_KEY_PASSWORD")
+                ?: keystoreProps.getProperty("keyPassword")
+            if (storePath != null) {
+                storeFile = rootProject.file(storePath)
+                storePassword = storePass
+                keyAlias = alias
+                keyPassword = keyPass
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Подписываем release, если найден keystore; иначе debug-подписью
+            signingConfig = if (rootProject.file(
+                    System.getenv("LUMEN_STORE_FILE") ?: keystoreProps.getProperty("storeFile") ?: "lumen-release.keystore"
+                ).exists()
+            ) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
     buildFeatures {

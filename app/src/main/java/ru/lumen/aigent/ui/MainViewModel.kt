@@ -138,6 +138,27 @@ class MainViewModel(
 
     private var pendingImages: List<String> = emptyList()
 
+    /** Задача текущей генерации — для стоп-кнопки. */
+    private var generationJob: kotlinx.coroutines.Job? = null
+
+    /** Прерывает текущую генерацию. */
+    fun stopGeneration() {
+        generationJob?.cancel()
+        generationJob = null
+        _busy.value = false
+        // Сохраняем то, что успело прийти
+        if (_chatText.value.isNotBlank()) {
+            val partial = _chatText.value
+            _chatText.value = ""
+            viewModelScope.launch {
+                if (currentConversationId != 0L) {
+                    persistMessage("assistant", partial)
+                    _history.value = db.chatDao().messages(currentConversationId)
+                }
+            }
+        }
+    }
+
     /** Отправка сообщения пользователя. Для TEXT — цикл агента, для медиа — генерация. */
     fun send(userText: String) {
         if (userText.isBlank() || _busy.value) return
@@ -215,13 +236,15 @@ class MainViewModel(
         _busy.value = true
         _error.value = null
         _chatText.value = "" // чистим стриминг-пузырь от прошлого ответа — иначе «двойной ответ»
-        viewModelScope.launch {
+        generationJob = viewModelScope.launch {
             try {
                 // Сохраняем сообщение пользователя (с вложениями-картинками для отображения)
                 ensureConversation(userText)
                 val userMsgId = persistMessage("user", userText, images)
                 var assistantMsgId = 0L
                 var streamed = ""
+                var usageIn = 0
+                var usageOut = 0
 
                 ag.runWithImages(userText, images).collect { event ->
                     when (event) {
@@ -233,15 +256,23 @@ class MainViewModel(
                             _toolLog.value += "🔧 " + event.toolNames.joinToString(", ")
                         is AgentEvent.ToolResult ->
                             _toolLog.value += "→ ${event.toolName}: ${event.result.take(120)}"
+                        is AgentEvent.Usage -> {
+                            // Токены приходят за каждый проход — суммируем по ходу
+                            usageIn += event.promptTokens
+                            usageOut += event.completionTokens
+                        }
                         is AgentEvent.Error -> _error.value = event.message
                         AgentEvent.Finished -> Unit
                     }
                 }
 
+                // Стоимость = токены × цена модели (₽/1М)
+                val cost = estimateCost(s.models.firstOrNull { it.id == (chatModel ?: s.defaultModelId) }, usageIn, usageOut)
+
                 // Сохраняем финальный ответ и сразу чистим стриминг-пузырь:
                 // сообщение уже в history — иначе UI покажет текст дважды
                 if (streamed.isNotBlank()) {
-                    assistantMsgId = persistMessage("assistant", streamed)
+                    assistantMsgId = persistMessage("assistant", streamed, tokensIn = usageIn, tokensOut = usageOut, cost = cost)
                     _chatText.value = ""
                 }
 
@@ -261,12 +292,22 @@ class MainViewModel(
 
                 // Перезагружаем историю из БД после завершения
                 _history.value = db.chatDao().messages(currentConversationId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Прерывание пользователем — не ошибка
             } catch (e: Exception) {
                 _error.value = e.message
             } finally {
                 _busy.value = false
             }
         }
+    }
+
+    /** Стоимость в ₽ по токенам и ценам модели (₽/1М токенов). */
+    private fun estimateCost(model: ru.lumen.aigent.domain.model.ModelInfo?, tokensIn: Int, tokensOut: Int): Double {
+        if (model == null) return 0.0
+        val inCost = (model.priceInPerMillion ?: 0.0) * tokensIn / 1_000_000.0
+        val outCost = (model.pricePerMillion ?: 0.0) * tokensOut / 1_000_000.0
+        return inCost + outCost
     }
 
     /** Медиа-генерация: создаёт задачу, поллит до готовности. */
@@ -450,12 +491,22 @@ class MainViewModel(
         return sb.toString()
     }
 
-    private suspend fun persistMessage(role: String, content: String, images: List<String> = emptyList()): Long {
+    private suspend fun persistMessage(
+        role: String,
+        content: String,
+        images: List<String> = emptyList(),
+        tokensIn: Int = 0,
+        tokensOut: Int = 0,
+        cost: Double = 0.0,
+    ): Long {
         if (content.isBlank() || currentConversationId == 0L) return 0
         val imagesJson = images.takeIf { it.isNotEmpty() }
             ?.let { runCatching { json.encodeToString(it) }.getOrNull() }
         val id = db.chatDao().insertMessage(
-            MessageEntity(conversationId = currentConversationId, role = role, content = content, imagesJson = imagesJson)
+            MessageEntity(
+                conversationId = currentConversationId, role = role, content = content,
+                imagesJson = imagesJson, tokensIn = tokensIn, tokensOut = tokensOut, costRub = cost,
+            )
         )
         db.chatDao().touchConversation(currentConversationId, System.currentTimeMillis(), "")
         return id
@@ -733,12 +784,34 @@ class MainViewModel(
     private val _updateInfo = MutableStateFlow<ru.lumen.aigent.data.update.UpdateInfo?>(null)
     val updateInfo: StateFlow<ru.lumen.aigent.data.update.UpdateInfo?> = _updateInfo
 
+    /** Состояние загрузки обновления: null — не качаем, иначе текст статуса. */
+    private val _updateStatus = MutableStateFlow<String?>(null)
+    val updateStatus: StateFlow<String?> = _updateStatus
+
     fun checkUpdates() {
         val repo = settings.value.updateRepo
         viewModelScope.launch {
             _updateInfo.value = UpdateChecker(repo).check(BuildConfig.VERSION_NAME)
         }
     }
+
+    /** Скачивает APK обновления и открывает системный установщик. */
+    fun downloadAndInstallUpdate() {
+        val info = _updateInfo.value ?: return
+        _updateStatus.value = "Скачиваю обновление…"
+        viewModelScope.launch {
+            try {
+                val apk = ru.lumen.aigent.data.update.UpdateInstaller.download(appContext, info.apkUrl)
+                _updateStatus.value = "Открываю установщик…"
+                ru.lumen.aigent.data.update.UpdateInstaller.install(appContext, apk)
+                _updateStatus.value = null
+            } catch (e: Exception) {
+                _updateStatus.value = "Ошибка загрузки: ${e.message}"
+            }
+        }
+    }
+
+    fun clearUpdateStatus() { _updateStatus.value = null }
 
     class Factory(
         private val settingsRepo: SettingsRepository,

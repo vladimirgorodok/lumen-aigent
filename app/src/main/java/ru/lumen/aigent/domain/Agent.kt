@@ -71,6 +71,8 @@ class Agent(
                 iteration++
                 var assistantText = ""
                 var pendingCalls: List<ru.lumen.aigent.domain.model.ToolCall> = emptyList()
+                var usagePt = 0
+                var usageCt = 0
 
                 // Один проход LLM (стриминг)
                 client.stream(
@@ -87,10 +89,12 @@ class Agent(
                             emit(AgentEvent.Delta(event.text))
                         }
                         is StreamEvent.ToolCalls -> pendingCalls = event.calls
+                        is StreamEvent.Usage -> { usagePt = event.promptTokens; usageCt = event.completionTokens }
                         is StreamEvent.Error -> throw event.throwable
                         StreamEvent.Done -> Unit
                     }
                 }
+                if (usagePt > 0 || usageCt > 0) emit(AgentEvent.Usage(usagePt, usageCt))
 
                 if (pendingCalls.isEmpty()) {
                     history = history + ChatMessage(role = Role.ASSISTANT, content = assistantText)
@@ -153,5 +157,7 @@ sealed class AgentEvent {
     data class ToolPhase(val toolNames: List<String>) : AgentEvent()
     data class ToolResult(val toolName: String, val result: String) : AgentEvent()
     data class Error(val message: String) : AgentEvent()
+    /** Токены последнего вызова модели (суммарно за ход). */
+    data class Usage(val promptTokens: Int, val completionTokens: Int) : AgentEvent()
     object Finished : AgentEvent()
 }

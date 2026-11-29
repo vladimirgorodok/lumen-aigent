@@ -6,3 +6,7 @@ local.properties
 .idea/
 *.iml
 .DS_Store
+# Секреты подписи — не публикуем
+*.keystore
+*.jks
+keystore.properties
